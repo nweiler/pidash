@@ -1,0 +1,338 @@
+"""Unit and integration tests for pidash."""
+
+from __future__ import annotations
+
+import os
+import pty
+import select
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from pidash.cache import load_json_cache, save_json_cache
+from pidash.cli import main as cli_main
+from pidash.config import AppConfig, CalendarConfig, CalendarFeedConfig, load_config, parse_config_dict
+from pidash.ical import fetch_calendars, make_demo_calendar, parse_ics_events
+from pidash.state import DashboardState
+from pidash.ui import TextBufferCanvas, UIRuntimeState, is_in_dim_window, render_dashboard
+from pidash.weather import make_demo_weather, parse_open_meteo_response
+
+
+TZ_LA = ZoneInfo("America/Los_Angeles")
+
+
+def test_config_toml_loading(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "config.toml"
+    cfg_file.write_text(
+        """
+[general]
+timezone = "America/Los_Angeles"
+cache_dir = "/tmp/pidash-test-cache"
+
+[display]
+clock_24h = true
+theme = "amber"
+dim_start_hour = 22
+dim_end_hour = 6
+kiosk_mode = true
+
+[weather]
+location_name = "Portland, OR"
+latitude = 45.5152
+longitude = -122.6784
+units = "metric"
+forecast_days = 7
+
+[calendar]
+days_ahead = 14
+[[calendar.feeds]]
+name = "Home"
+url = "/tmp/home.ics"
+color = "green"
+""",
+        encoding="utf-8",
+    )
+    cfg, found = load_config(cfg_file)
+    assert found == cfg_file
+    assert cfg.timezone == "America/Los_Angeles"
+    assert cfg.display.clock_24h is True
+    assert cfg.display.theme == "amber"
+    assert cfg.display.dim_start_hour == 22
+    assert cfg.display.dim_end_hour == 6
+    assert cfg.display.kiosk_mode is True
+    assert cfg.weather.units == "metric"
+    assert cfg.weather.forecast_days == 7
+    assert len(cfg.calendar.feeds) == 1
+    assert cfg.calendar.feeds[0].name == "Home"
+    assert cfg.calendar.feeds[0].color == "green"
+
+
+def test_config_invalid_values_fallback_safely() -> None:
+    cfg = parse_config_dict(
+        {
+            "display": {"theme": "unknown_theme"},
+            "weather": {"units": "kelvin", "forecast_days": 99},
+            "calendar": {"feeds": [{"name": "Test", "url": "https://example.com/a.ics", "color": "chartreuse"}]},
+        }
+    )
+    assert cfg.display.theme == "default"
+    assert cfg.weather.units == "imperial"
+    assert cfg.weather.forecast_days == 7
+    assert cfg.calendar.feeds[0].color == "cyan"
+
+
+def test_atomic_cache_roundtrip(tmp_path: Path) -> None:
+    save_json_cache(tmp_path, "sample.json", {"temp": 52, "city": "Seattle"})
+    loaded = load_json_cache(tmp_path, "sample.json")
+    assert loaded == {"temp": 52, "city": "Seattle"}
+    assert load_json_cache(tmp_path, "missing.json") is None
+
+
+def test_open_meteo_parser() -> None:
+    payload = {
+        "current": {
+            "temperature_2m": 51.4,
+            "apparent_temperature": 48.2,
+            "relative_humidity_2m": 67,
+            "wind_speed_10m": 8.6,
+            "weather_code": 61,
+            "is_day": 1,
+        },
+        "daily": {
+            "time": ["2026-12-26", "2026-12-27"],
+            "weather_code": [61, 0],
+            "temperature_2m_max": [54.0, 50.0],
+            "temperature_2m_min": [41.0, 36.0],
+            "precipitation_probability_max": [80, 10],
+            "sunrise": ["2026-12-26T07:56", "2026-12-27T07:56"],
+            "sunset": ["2026-12-26T16:25", "2026-12-27T16:26"],
+        },
+        "hourly": {
+            "time": ["2026-12-26T15:00", "2026-12-26T18:00"],
+            "temperature_2m": [51.0, 47.0],
+            "weather_code": [61, 3],
+            "precipitation_probability": [75, 30],
+        },
+    }
+    now = datetime(2026, 12, 26, 14, 0, tzinfo=TZ_LA)
+    snap = parse_open_meteo_response(payload, "Seattle, WA", "imperial", 5, TZ_LA, fetched_at=now)
+    assert snap.current.temperature == pytest.approx(51.4)
+    assert snap.current.temp_unit == "°F"
+    assert len(snap.daily) == 2
+    assert snap.daily[0].sunrise == "07:56"
+    assert snap.daily[0].sunset == "16:25"
+    assert len(snap.hourly) == 2
+
+
+def test_ical_parser_folding_tz_rrule_exdate_and_override() -> None:
+    ics = "\r\n".join(
+        [
+            "BEGIN:VCALENDAR",
+            "VERSION:2.0",
+            # Folded summary, Windows timezone, weekly recurrence with EXDATE
+            "BEGIN:VEVENT",
+            "UID:standup-1",
+            "DTSTART;TZID=\"Pacific Standard Time\":20261221T090000",
+            "DURATION:PT30M",
+            "RRULE:FREQ=WEEKLY;BYDAY=MO,WE,FR",
+            "EXDATE;TZID=America/Los_Angeles:20261228T090000",
+            "SUMMARY:Team Stand",
+            " up\\, Daily",
+            "LOCATION:Room 1\\nFloor 2",
+            "END:VEVENT",
+            # Override Wednesday Dec 30 occurrence to 10:00 AM
+            "BEGIN:VEVENT",
+            "UID:standup-1",
+            "RECURRENCE-ID;TZID=America/Los_Angeles:20261230T090000",
+            "DTSTART;TZID=America/Los_Angeles:20261230T100000",
+            "DTEND;TZID=America/Los_Angeles:20261230T103000",
+            "SUMMARY:Team Standup (Moved)",
+            "END:VEVENT",
+            # Yearly birthday starting decades ago (tests fast-forward!)
+            "BEGIN:VEVENT",
+            "UID:bday-1990",
+            "DTSTART;VALUE=DATE:19901229",
+            "RRULE:FREQ=YEARLY",
+            "SUMMARY:Alex's Birthday",
+            "END:VEVENT",
+            # Monthly 1st Monday
+            "BEGIN:VEVENT",
+            "UID:monthly-1",
+            "DTSTART;TZID=America/Los_Angeles:20260105T180000",
+            "DTEND;TZID=America/Los_Angeles:20260105T190000",
+            "RRULE:FREQ=MONTHLY;BYDAY=1MO",
+            "SUMMARY:HOA Meeting",
+            "END:VEVENT",
+            # Cancelled event should be excluded
+            "BEGIN:VEVENT",
+            "UID:cancelled-1",
+            "DTSTART:20261227T120000Z",
+            "DTEND:20261227T130000Z",
+            "STATUS:CANCELLED",
+            "SUMMARY:Cancelled Lunch",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ]
+    )
+    win_start = datetime(2026, 12, 26, 0, 0, tzinfo=TZ_LA)
+    win_end = win_start + timedelta(days=12)  # Dec 26 -> Jan 7
+
+    events = parse_ics_events(ics, "Work", "yellow", win_start, win_end, TZ_LA)
+    summaries_by_date = [(ev.start.strftime("%Y-%m-%d %H:%M"), ev.summary, ev.all_day) for ev in events]
+
+    # Dec 28 standup was EXDATE'd; Dec 30 standup was moved to 10:00; Jan 1/4/6 remain at 09:00
+    assert ("2026-12-28 09:00", "Team Standup, Daily", False) not in summaries_by_date
+    assert ("2026-12-30 09:00", "Team Standup, Daily", False) not in summaries_by_date
+    assert ("2026-12-30 10:00", "Team Standup (Moved)", False) in summaries_by_date
+    assert ("2027-01-01 09:00", "Team Standup, Daily", False) in summaries_by_date
+    # Yearly birthday fast-forwarded from 1990 -> Dec 29, 2026
+    assert ("2026-12-29 00:00", "Alex's Birthday", True) in summaries_by_date
+    # Monthly 1st Monday of Jan 2027 -> Jan 4, 2027
+    assert ("2027-01-04 18:00", "HOA Meeting", False) in summaries_by_date
+    # Cancelled event excluded
+    assert all("Cancelled" not in ev.summary for ev in events)
+
+
+def test_fetch_local_ics_file(tmp_path: Path) -> None:
+    ics_path = tmp_path / "local.ics"
+    ics_path.write_text(
+        "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:local-1\nDTSTART;VALUE=DATE:20261227\nSUMMARY:Local Event\nEND:VEVENT\nEND:VCALENDAR\n",
+        encoding="utf-8",
+    )
+    cal_cfg = CalendarConfig(
+        enabled=True,
+        days_ahead=7,
+        feeds=(CalendarFeedConfig(name="Local", url=str(ics_path), color="cyan"),),
+    )
+    snap = fetch_calendars(cal_cfg, TZ_LA, tmp_path / "cache", now=datetime(2026, 12, 26, 12, 0, tzinfo=TZ_LA))
+    assert not snap.stale
+    assert len(snap.events) == 1
+    assert snap.events[0].summary == "Local Event"
+
+
+def test_dim_window_logic() -> None:
+    # Overnight wrap 22:00 -> 06:00
+    assert is_in_dim_window(datetime(2026, 12, 26, 23, 0, tzinfo=TZ_LA), 22, 6) is True
+    assert is_in_dim_window(datetime(2026, 12, 26, 3, 0, tzinfo=TZ_LA), 22, 6) is True
+    assert is_in_dim_window(datetime(2026, 12, 26, 12, 0, tzinfo=TZ_LA), 22, 6) is False
+    assert is_in_dim_window(datetime(2026, 12, 26, 6, 0, tzinfo=TZ_LA), 22, 6) is False
+    # Daytime window 9 -> 17
+    assert is_in_dim_window(datetime(2026, 12, 26, 10, 0, tzinfo=TZ_LA), 9, 17) is True
+    assert is_in_dim_window(datetime(2026, 12, 26, 20, 0, tzinfo=TZ_LA), 9, 17) is False
+
+
+@pytest.mark.parametrize("cols,rows", [(40, 10), (44, 12), (80, 24), (120, 33), (160, 48)])
+def test_render_dashboard_across_terminal_sizes(cols: int, rows: int) -> None:
+    cfg = AppConfig()
+    now = datetime(2026, 12, 26, 14, 30, tzinfo=TZ_LA)
+    state = DashboardState(
+        weather=make_demo_weather(TZ_LA),
+        calendar=make_demo_calendar(TZ_LA),
+        weather_error=None,
+        calendar_error=None,
+        refreshing_weather=False,
+        refreshing_calendar=False,
+    )
+    canvas = TextBufferCanvas(height=rows, width=cols)
+    ui_state = UIRuntimeState(demo=True)
+    render_dashboard(canvas, state, cfg, now, ui_state)
+    rendered = canvas.to_string()
+    lines = rendered.splitlines()
+    assert len(lines) == rows
+    assert all(len(line) == cols for line in lines)
+    if cols >= 80 and rows >= 24:
+        assert "UPCOMING CALENDAR" in rendered
+        assert "FORECAST" in rendered
+        assert "SEATTLE, WA" in rendered
+
+
+def test_cli_check_config_and_render_once(capsys: pytest.CaptureFixture[str]) -> None:
+    rc = cli_main(["--check-config"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "pidash" in out
+
+    rc2 = cli_main(["--demo", "--render-once", "--cols", "100", "--rows", "28"])
+    assert rc2 == 0
+    out2 = capsys.readouterr().out
+    assert "UPCOMING CALENDAR" in out2
+
+
+def test_live_curses_pty_under_term_linux() -> None:
+    """Spawn the real curses UI inside a PTY with TERM=linux (like Pi tty1), interact, and exit cleanly."""
+    master_fd, slave_fd = pty.openpty()
+    env = os.environ.copy()
+    env["TERM"] = "linux"
+    env["COLUMNS"] = "120"
+    env["LINES"] = "33"
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "pidash", "--demo"],
+        stdin=slave_fd,
+        stdout=slave_fd,
+        stderr=slave_fd,
+        env=env,
+        close_fds=True,
+    )
+    os.close(slave_fd)
+    collected = bytearray()
+    try:
+        # Let curses draw its initial frame
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([master_fd], [], [], 0.1)
+            if ready:
+                chunk = os.read(master_fd, 4096)
+                if chunk:
+                    collected.extend(chunk)
+                if b"UPCOMING CALENDAR" in collected:
+                    break
+        assert b"UPCOMING CALENDAR" in collected
+        # Cycle theme ('t'), toggle dim ('d'), open help ('?'), then quit ('q')
+        os.write(master_fd, b"td?q")
+        rc = proc.wait(timeout=4.0)
+        assert rc == 0
+    finally:
+        os.close(master_fd)
+        if proc.poll() is None:
+            proc.send_signal(signal.SIGTERM)
+            proc.wait(timeout=3.0)
+
+
+def test_live_curses_kiosk_sigterm() -> None:
+    """Verify --kiosk ignores 'q' and shuts down cleanly on SIGTERM (systemd stop)."""
+    master_fd, slave_fd = pty.openpty()
+    env = os.environ.copy()
+    env["TERM"] = "linux"
+    env["COLUMNS"] = "120"
+    env["LINES"] = "33"
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "pidash", "--demo", "--kiosk"],
+        stdin=slave_fd,
+        stdout=slave_fd,
+        stderr=slave_fd,
+        env=env,
+        close_fds=True,
+    )
+    os.close(slave_fd)
+    try:
+        time.sleep(0.4)
+        os.write(master_fd, b"q")
+        time.sleep(0.3)
+        # Must still be running despite 'q'
+        assert proc.poll() is None
+        # SIGTERM must exit cleanly with code 0
+        proc.send_signal(signal.SIGTERM)
+        rc = proc.wait(timeout=4.0)
+        assert rc == 0
+    finally:
+        os.close(master_fd)
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=2.0)
+

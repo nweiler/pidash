@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pidash"
+version = "0.1.0"
+description = "Lightweight curses wall dashboard for Raspberry Pi OS Lite (multi-user.target)"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+pidash = "pidash.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["pidash*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+

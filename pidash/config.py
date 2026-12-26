@@ -1,0 +1,201 @@
+"""Configuration loading and validation for pidash."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+try:
+    import tomllib  # Python 3.11+
+except ModuleNotFoundError:  # pragma: no cover
+    tomllib = None  # type: ignore[assignment]
+
+
+VALID_COLORS = ("cyan", "green", "yellow", "magenta", "blue", "red", "white")
+VALID_THEMES = ("default", "amber", "phosphor", "mono")
+
+
+@dataclass(frozen=True)
+class DisplayConfig:
+    clock_24h: bool = False
+    show_seconds: bool = False
+    date_format: str = "%A, %B %-d, %Y"
+    theme: str = "default"
+    ascii_only: bool = False
+    show_status_bar: bool = True
+    kiosk_mode: bool = False
+    dim_start_hour: int | None = None  # e.g. 22 (10 PM)
+    dim_end_hour: int | None = None  # e.g. 6 (6 AM)
+    refresh_ui_seconds: float = 1.0
+
+
+@dataclass(frozen=True)
+class WeatherConfig:
+    enabled: bool = True
+    location_name: str = "Seattle, WA"
+    latitude: float | None = 47.6062
+    longitude: float | None = -122.3321
+    units: str = "imperial"  # "imperial" (°F, mph) or "metric" (°C, km/h)
+    forecast_days: int = 5
+    refresh_minutes: int = 15
+
+
+@dataclass(frozen=True)
+class CalendarFeedConfig:
+    name: str
+    url: str
+    color: str = "cyan"
+
+
+@dataclass(frozen=True)
+class CalendarConfig:
+    enabled: bool = True
+    days_ahead: int = 10
+    max_events: int = 40
+    refresh_minutes: int = 10
+    feeds: tuple[CalendarFeedConfig, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class AppConfig:
+    timezone: str = "local"  # "local" or IANA tz name e.g. "America/Los_Angeles"
+    cache_dir: Path = field(default_factory=lambda: Path.home() / ".cache" / "pidash")
+    display: DisplayConfig = field(default_factory=DisplayConfig)
+    weather: WeatherConfig = field(default_factory=WeatherConfig)
+    calendar: CalendarConfig = field(default_factory=CalendarConfig)
+
+
+def default_config_paths() -> list[Path]:
+    """Return standard config search paths in priority order."""
+    paths: list[Path] = []
+    env_path = os.environ.get("PIDASH_CONFIG")
+    if env_path:
+        paths.append(Path(env_path).expanduser())
+    paths.extend(
+        [
+            Path.cwd() / "config.toml",
+            Path.home() / ".config" / "pidash" / "config.toml",
+            Path("/etc/pidash/config.toml"),
+        ]
+    )
+    return paths
+
+
+def find_config_file(explicit_path: str | Path | None = None) -> Path | None:
+    """Locate the active configuration file, or None if none exists."""
+    if explicit_path is not None:
+        p = Path(explicit_path).expanduser()
+        if not p.exists():
+            raise FileNotFoundError(f"Config file not found: {p}")
+        return p
+    for candidate in default_config_paths():
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _parse_raw_file(path: Path) -> dict[str, Any]:
+    raw_bytes = path.read_bytes()
+    if path.suffix.lower() == ".json":
+        data = json.loads(raw_bytes.decode("utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("JSON config root must be an object")
+        return data
+    if tomllib is None:
+        raise RuntimeError(
+            "TOML support requires Python 3.11+ (tomllib). "
+            "Use Python 3.11+ or provide a .json config file."
+        )
+    return tomllib.loads(raw_bytes.decode("utf-8"))
+
+
+def load_config(explicit_path: str | Path | None = None) -> tuple[AppConfig, Path | None]:
+    """Load AppConfig from TOML/JSON file, falling back to defaults if no file found."""
+    found = find_config_file(explicit_path)
+    if found is None:
+        return AppConfig(), None
+    raw = _parse_raw_file(found)
+    return parse_config_dict(raw), found
+
+
+def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
+    """Build a validated AppConfig from a parsed dictionary."""
+    general = raw.get("general", {}) if isinstance(raw.get("general"), dict) else {}
+    timezone = str(general.get("timezone", raw.get("timezone", "local")))
+    cache_raw = general.get("cache_dir", raw.get("cache_dir"))
+    cache_dir = (
+        Path(str(cache_raw)).expanduser()
+        if cache_raw
+        else Path.home() / ".cache" / "pidash"
+    )
+
+    disp_raw = raw.get("display", {}) if isinstance(raw.get("display"), dict) else {}
+    theme = str(disp_raw.get("theme", "default")).lower()
+    if theme not in VALID_THEMES:
+        theme = "default"
+    dim_start = disp_raw.get("dim_start_hour")
+    dim_end = disp_raw.get("dim_end_hour")
+    display = DisplayConfig(
+        clock_24h=bool(disp_raw.get("clock_24h", False)),
+        show_seconds=bool(disp_raw.get("show_seconds", False)),
+        date_format=str(disp_raw.get("date_format", "%A, %B %-d, %Y")),
+        theme=theme,
+        ascii_only=bool(disp_raw.get("ascii_only", False)),
+        show_status_bar=bool(disp_raw.get("show_status_bar", True)),
+        kiosk_mode=bool(disp_raw.get("kiosk_mode", False)),
+        dim_start_hour=int(dim_start) % 24 if dim_start is not None else None,
+        dim_end_hour=int(dim_end) % 24 if dim_end is not None else None,
+        refresh_ui_seconds=max(0.5, float(disp_raw.get("refresh_ui_seconds", 1.0))),
+    )
+
+    wx_raw = raw.get("weather", {}) if isinstance(raw.get("weather"), dict) else {}
+    units = str(wx_raw.get("units", "imperial")).lower()
+    if units not in ("imperial", "metric"):
+        units = "imperial"
+    lat = wx_raw.get("latitude")
+    lon = wx_raw.get("longitude")
+    weather = WeatherConfig(
+        enabled=bool(wx_raw.get("enabled", True)),
+        location_name=str(wx_raw.get("location_name", "Seattle, WA")),
+        latitude=float(lat) if lat is not None else None,
+        longitude=float(lon) if lon is not None else None,
+        units=units,
+        forecast_days=max(1, min(7, int(wx_raw.get("forecast_days", 5)))),
+        refresh_minutes=max(1, int(wx_raw.get("refresh_minutes", 15))),
+    )
+
+    cal_raw = raw.get("calendar", {}) if isinstance(raw.get("calendar"), dict) else {}
+    feeds_raw = cal_raw.get("feeds", [])
+    feeds: list[CalendarFeedConfig] = []
+    if isinstance(feeds_raw, list):
+        for idx, item in enumerate(feeds_raw):
+            if not isinstance(item, dict) or not item.get("url"):
+                continue
+            color = str(item.get("color", VALID_COLORS[idx % len(VALID_COLORS)])).lower()
+            if color not in VALID_COLORS:
+                color = VALID_COLORS[idx % len(VALID_COLORS)]
+            feeds.append(
+                CalendarFeedConfig(
+                    name=str(item.get("name", f"Calendar {idx + 1}")),
+                    url=str(item["url"]).strip(),
+                    color=color,
+                )
+            )
+    calendar = CalendarConfig(
+        enabled=bool(cal_raw.get("enabled", True)),
+        days_ahead=max(1, min(60, int(cal_raw.get("days_ahead", 10)))),
+        max_events=max(5, min(200, int(cal_raw.get("max_events", 40)))),
+        refresh_minutes=max(1, int(cal_raw.get("refresh_minutes", 10))),
+        feeds=tuple(feeds),
+    )
+
+    return AppConfig(
+        timezone=timezone,
+        cache_dir=cache_dir,
+        display=display,
+        weather=weather,
+        calendar=calendar,
+    )

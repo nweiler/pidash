@@ -1,0 +1,76 @@
+# pidash configuration file
+# Copy to ~/.config/pidash/config.toml (for local runs)
+# or /etc/pidash/config.toml (for Raspberry Pi systemd service on tty1).
+
+[general]
+# "local" uses the Raspberry Pi's system timezone (configured via raspi-config),
+# or set any IANA timezone name like "America/Los_Angeles", "America/New_York", "Europe/London".
+timezone = "local"
+
+# Cache directory for offline resilience (auto-created if writable).
+# For the systemd service, /var/cache/pidash is recommended.
+cache_dir = "~/.cache/pidash"
+
+[display]
+clock_24h = false
+show_seconds = false
+date_format = "%A, %B %-d, %Y"
+
+# Color theme: "default", "amber", "phosphor", or "mono"
+theme = "default"
+
+# Set true if your Linux console font lacks UTF-8 box-drawing characters.
+ascii_only = false
+
+show_status_bar = true
+
+# When true, pressing 'q' will not exit (useful on unattended tty1 displays).
+kiosk_mode = false
+
+# Optional automatic night-dim schedule (24-hour clock, supports overnight wrap).
+# Uncomment to dim the display between 10 PM and 6 AM:
+# dim_start_hour = 22
+# dim_end_hour = 6
+
+refresh_ui_seconds = 1.0
+
+[weather]
+enabled = true
+location_name = "Seattle, WA"
+
+# Optional coordinates. If omitted/commented out, pidash will geocode location_name
+# automatically via Open-Meteo (free, no API key needed).
+latitude = 47.6062
+longitude = -122.3321
+
+# "imperial" (°F, mph) or "metric" (°C, km/h)
+units = "imperial"
+forecast_days = 5
+refresh_minutes = 15
+
+[calendar]
+enabled = true
+days_ahead = 10
+max_events = 40
+refresh_minutes = 10
+
+# Add one [[calendar.feeds]] block per iCalendar (.ics) feed.
+# Valid colors: "cyan", "green", "yellow", "magenta", "blue", "red", "white"
+#
+# How to find your feed URL:
+# - Google Calendar: Settings -> Select calendar -> Integrate calendar ->
+#   copy "Secret address in iCal format" (ends in /basic.ics)
+# - Apple iCloud: Calendar app / iCloud.com -> Share Calendar -> Public Calendar ->
+#   copy webcal:// link (pidash converts webcal:// to https:// automatically)
+# - Outlook / M365: Settings -> Calendar -> Shared calendars -> Publish a calendar -> ICS link
+# - Local testing: you can also pass a local file path like "/home/pi/test.ics"
+
+# [[calendar.feeds]]
+# name = "Personal"
+# url = "https://calendar.google.com/calendar/ical/REPLACE_ME/private-REPLACE_ME/basic.ics"
+# color = "cyan"
+
+# [[calendar.feeds]]
+# name = "Family"
+# url = "https://calendar.google.com/calendar/ical/REPLACE_ME/private-REPLACE_ME/basic.ics"
+# color = "green"

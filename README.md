@@ -1,0 +1,128 @@
+# pidash
+
+A lightweight, zero-dependency Python `curses` wall dashboard designed as a self-hosted **DAKboard replacement** for **Raspberry Pi OS Lite** running in **`multi-user.target`** (formerly SysVinit `/etc/inittab` runlevel 3 — pure text console on `tty1`, no X11/Wayland or Chromium browser needed).
+
+## Features
+
+- **Big Crisp Clock & Date**: 5-row TTY-safe block clock (with automatic 3-row compact fallback for smaller screens), 12h/24h toggle, and live **"Up Next" / "NOW"** countdown banner.
+- **Weather & Multi-Day Forecast**: Powered by [Open-Meteo](https://open-meteo.com/) — **free, no API key required**, with current conditions, Feels Like, High/Low, Wind, Humidity, Sunrise/Sunset, pure-ASCII weather icons (never shows broken emoji boxes on Linux `tty1`), hourly strip, and 5-day forecast with precipitation bars.
+- **Multi-Calendar iCal (`.ics`) Agenda**: Pure-Python RFC 5545 parser supporting Google Calendar, Apple iCloud (`webcal://`), Outlook/M365 (including Windows timezone names), and local `.ics` files — with color-coded feeds, multi-day all-day events, and full `RRULE` recurrence expansion (`DAILY`, `WEEKLY`, `MONTHLY`, `YEARLY`, `EXDATE`, `RECURRENCE-ID`).
+- **Built for Unattended Pi Displays**:
+  - **Zero third-party dependencies** — uses only Python 3.11+ standard library (`curses`, `tomllib`, `zoneinfo`, `urllib`).
+  - **Non-blocking background refreshes** + atomic disk cache so offline boots or Wi-Fi drops keep displaying the last known data instead of crashing.
+  - **4 built-in themes** (`default`, `amber`, `phosphor`, `mono`) + automatic or manual **Night Dim mode**.
+  - **Kiosk mode** (`--kiosk`) + ready-to-use `systemd` unit for `tty1` under `multi-user.target`.
+
+## Quick Try (Demo Mode)
+
+Run immediately with realistic sample weather and calendar events — no config or network needed:
+
+```bash
+python3 -m pidash --demo
+```
+
+Preview a single frame in plain text (great over SSH or for testing dimensions):
+
+```bash
+python3 -m pidash --demo --render-once --cols 120 --rows 33
+```
+
+## Keyboard Controls
+
+| Key | Action |
+| --- | --- |
+| `r` | Refresh weather & calendar feeds now |
+| `t` | Cycle color theme (`default` / `amber` / `phosphor` / `mono`) |
+| `d` | Toggle night-dim mode |
+| `s` | Toggle bottom status bar |
+| `↑` / `↓` or `j` / `k` | Scroll calendar agenda |
+| `Home` / `0` | Jump calendar back to top |
+| `?` / `h` | Toggle help & diagnostics overlay |
+| `q` | Quit (disabled in `--kiosk` mode; `Ctrl+C` or `SIGTERM` always exits cleanly) |
+
+## Configuration
+
+Copy [`config.example.toml`](config.example.toml) to `~/.config/pidash/config.toml` (or `/etc/pidash/config.toml` for the `systemd` service) and edit:
+
+```toml
+[general]
+timezone = "local"
+
+[weather]
+enabled = true
+location_name = "Seattle, WA"
+latitude = 47.6062
+longitude = -122.3321
+units = "imperial"   # or "metric"
+
+[calendar]
+enabled = true
+days_ahead = 10
+
+[[calendar.feeds]]
+name = "Personal"
+url = "https://calendar.google.com/calendar/ical/.../basic.ics"
+color = "cyan"
+
+[[calendar.feeds]]
+name = "Family"
+url = "webcal://p01-caldav.icloud.com/published/2/..."
+color = "green"
+```
+
+Validate your configuration at any time:
+
+```bash
+python3 -m pidash --check-config --config /etc/pidash/config.toml
+```
+
+### Where to get your iCal URLs
+- **Google Calendar**: Settings → choose a calendar → *Integrate calendar* → copy **Secret address in iCal format** (`.../basic.ics`).
+- **Apple iCloud**: Share calendar → enable *Public Calendar* → copy the `webcal://` URL (`pidash` automatically converts `webcal://` to `https://`).
+- **Outlook / Microsoft 365**: Settings → Calendar → *Shared calendars* → *Publish a calendar* → copy the ICS link.
+
+## Deploying on Raspberry Pi OS Lite (`multi-user.target` on `tty1`)
+
+1. Copy the `pidash` directory onto your Raspberry Pi (running Raspberry Pi OS Lite Bookworm or newer, which ships Python 3.11+).
+2. Run the automated installer:
+
+```bash
+chmod +x deploy/install-pi.sh
+sudo ./deploy/install-pi.sh
+```
+
+What the installer does:
+- Creates a dedicated non-root `pidash` user in the `tty` group.
+- Installs the app to `/opt/pidash`, config to `/etc/pidash/config.toml`, and cache to `/var/cache/pidash`.
+- Sets the system boot target to **`multi-user.target`** (no desktop environment).
+- Disables `getty@tty1.service` and enables `pidash.service` on `/dev/tty1` (while `tty2`–`tty6` via `Ctrl+Alt+F2` and SSH stay available).
+
+### Making It Look Great on a 1080p Wall Display
+
+A bare Linux console defaults to a tiny 8×16 font (~240×67 characters on 1080p). Making the console font larger turns `tty1` into a crisp, wall-readable display:
+
+```bash
+sudo dpkg-reconfigure console-setup
+```
+
+Recommended selections:
+- Encoding: **UTF-8**
+- Character set: **Guess optimal character set**
+- Font: **Terminus**
+- Font size:
+  - **16×32** → ~`120×33` grid on 1080p (**best across-the-room readability!**)
+  - **12×24** → ~`160×45` grid on 1080p (shows more upcoming calendar days)
+
+If your console font ever renders missing glyphs, set `ascii_only = true` in `config.toml` (or pass `--ascii`).
+
+### Preventing Console Screen Blanking
+
+The `systemd` unit runs `setterm --blank 0 --powerdown 0 --cursor off`, and for maximum reliability across Pi kernels, also append `consoleblank=0` to the single line in `/boot/firmware/cmdline.txt` (on older Pi OS releases: `/boot/cmdline.txt`), then reboot.
+
+### Managing the Service
+
+```bash
+sudo systemctl status pidash
+sudo systemctl restart pidash
+journalctl -u pidash -f
+```

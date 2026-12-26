@@ -1,0 +1,35 @@
+[Unit]
+Description=pidash Console Wall Dashboard on tty1
+Documentation=file:///opt/pidash/README.md
+After=systemd-user-sessions.service plymouth-quit-wait.service network-online.target time-sync.target
+Wants=network-online.target time-sync.target
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+User=pidash
+Group=tty
+WorkingDirectory=/opt/pidash
+Environment=PYTHONPATH=/opt/pidash
+Environment=TERM=linux
+Environment=LANG=C.UTF-8
+Environment=PYTHONUNBUFFERED=1
+
+# Take exclusive control of tty1 in multi-user.target (formerly runlevel 3)
+StandardInput=tty
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+
+# Disable Linux console screen blanking and hide the kernel cursor on tty1
+ExecStartPre=-/usr/bin/setterm --term linux --blank 0 --powerdown 0 --cursor off
+ExecStart=/usr/bin/python3 -m pidash --kiosk --config /etc/pidash/config.toml
+
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
