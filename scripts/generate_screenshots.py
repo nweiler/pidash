@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from pidash.config import AppConfig, DisplayConfig, WeatherConfig
+from pidash.config import AppConfig, CalendarConfig, CalendarFeedConfig, DisplayConfig, WeatherConfig
 from pidash.models import (
     CalendarEvent,
     CalendarSnapshot,
@@ -62,7 +62,7 @@ class StyledBufferCanvas:
 
 def _palette(theme: str, dimmed: bool) -> tuple[tuple[int, int, int], dict[str, tuple[tuple[int, int, int], tuple[int, int, int] | None, bool]]]:
     """Return (bg_rgb, style -> (fg_rgb, bg_override_rgb, is_bold))."""
-    bg = (11, 14, 20)
+    bg = (13, 16, 23)
 
     def scale(rgb: tuple[int, int, int], factor: float) -> tuple[int, int, int]:
         return (
@@ -75,75 +75,78 @@ def _palette(theme: str, dimmed: bool) -> tuple[tuple[int, int, int], dict[str, 
     bold_ok = not dimmed
 
     if theme == "amber":
-        bright = scale((255, 191, 64), dim_mul)
-        mid = scale((224, 158, 42), dim_mul)
-        muted = scale((145, 102, 28), dim_mul)
-        soft_white = scale((255, 224, 160), dim_mul)
-        red = scale((255, 107, 92), dim_mul)
+        bright = scale((248, 192, 86), dim_mul)
+        mid = scale((214, 158, 62), dim_mul)
+        muted = scale((130, 96, 38), dim_mul)
+        border = scale((78, 58, 26), dim_mul)
+        soft_white = scale((250, 224, 174), dim_mul)
+        red = scale((245, 114, 98), dim_mul)
         styles = {
             "normal": (mid, None, False),
             "bold": (bright, None, bold_ok),
             "dim": (muted, None, False),
-            "border": (muted, None, False),
+            "border": (border, None, False),
             "accent": (bright, None, bold_ok),
             "title": (bright, None, bold_ok),
             "clock": (bright, None, bold_ok),
             "temp": (bright, None, bold_ok),
-            "now_badge": (bg, bright, bold_ok),
+            "now_badge": (bright, None, bold_ok),
             "warn": (red, None, bold_ok),
             "error": (red, None, True),
             "status": (muted, None, False),
-            "cal_cyan": (bright, None, bold_ok),
+            "cal_cyan": (bright, None, False),
             "cal_green": (mid, None, False),
-            "cal_yellow": (bright, None, bold_ok),
+            "cal_yellow": (bright, None, False),
             "cal_magenta": (soft_white, None, False),
             "cal_blue": (mid, None, False),
-            "cal_red": (red, None, bold_ok),
+            "cal_red": (red, None, False),
             "cal_white": (soft_white, None, False),
         }
         return bg, styles
 
     if theme == "phosphor":
-        bright = scale((88, 245, 132), dim_mul)
-        mid = scale((56, 204, 102), dim_mul)
-        muted = scale((36, 125, 64), dim_mul)
-        yellow = scale((212, 232, 92), dim_mul)
-        soft_white = scale((185, 245, 205), dim_mul)
-        red = scale((255, 107, 92), dim_mul)
+        bright = scale((98, 232, 146), dim_mul)
+        mid = scale((68, 196, 114), dim_mul)
+        muted = scale((44, 122, 74), dim_mul)
+        border = scale((30, 74, 48), dim_mul)
+        yellow = scale((206, 226, 108), dim_mul)
+        soft_white = scale((188, 240, 206), dim_mul)
+        red = scale((245, 114, 98), dim_mul)
         styles = {
             "normal": (mid, None, False),
             "bold": (bright, None, bold_ok),
             "dim": (muted, None, False),
-            "border": (muted, None, False),
+            "border": (border, None, False),
             "accent": (bright, None, bold_ok),
             "title": (bright, None, bold_ok),
             "clock": (bright, None, bold_ok),
             "temp": (bright, None, bold_ok),
-            "now_badge": (bg, bright, bold_ok),
+            "now_badge": (bright, None, bold_ok),
             "warn": (yellow, None, bold_ok),
             "error": (red, None, True),
             "status": (muted, None, False),
-            "cal_cyan": (bright, None, bold_ok),
+            "cal_cyan": (bright, None, False),
             "cal_green": (mid, None, False),
             "cal_yellow": (yellow, None, False),
             "cal_magenta": (soft_white, None, False),
             "cal_blue": (mid, None, False),
-            "cal_red": (red, None, bold_ok),
+            "cal_red": (red, None, False),
             "cal_white": (soft_white, None, False),
         }
         return bg, styles
 
-    # Default modern dark TTY palette
-    white = scale((234, 240, 248), dim_mul)
-    norm = scale((205, 214, 228), dim_mul)
-    muted = scale((118, 131, 152), dim_mul)
-    border = scale((74, 114, 184) if not dimmed else (92, 102, 118), dim_mul)
-    cyan = scale((78, 212, 240), dim_mul)
-    green = scale((92, 224, 138), dim_mul)
-    yellow = scale((250, 206, 86), dim_mul)
-    magenta = scale((214, 134, 248), dim_mul)
-    blue = scale((106, 162, 255), dim_mul)
-    red = scale((252, 108, 108), dim_mul)
+    # Calm, low-glare modern dark palette
+    white = scale((230, 236, 245), dim_mul)
+    norm = scale((198, 208, 222), dim_mul)
+    muted = scale((118, 130, 150), dim_mul)
+    border = scale((46, 56, 72), dim_mul)
+    clock_fg = scale((222, 232, 246), dim_mul)
+    cyan = scale((102, 208, 235), dim_mul)
+    green = scale((112, 214, 150), dim_mul)
+    yellow = scale((242, 202, 106), dim_mul)
+    magenta = scale((204, 148, 238), dim_mul)
+    blue = scale((120, 168, 244), dim_mul)
+    red = scale((244, 118, 118), dim_mul)
 
     styles = {
         "normal": (norm, None, False),
@@ -152,54 +155,96 @@ def _palette(theme: str, dimmed: bool) -> tuple[tuple[int, int, int], dict[str, 
         "border": (border, None, False),
         "accent": (cyan, None, bold_ok),
         "title": (cyan, None, bold_ok),
-        "clock": (white, None, bold_ok),
+        "clock": (clock_fg, None, False),
         "temp": (yellow, None, bold_ok),
-        "now_badge": (bg, cyan, bold_ok),
+        "now_badge": (cyan, None, bold_ok),
         "warn": (yellow, None, bold_ok),
         "error": (red, None, True),
         "status": (muted, None, False),
-        "cal_cyan": (cyan, None, bold_ok),
-        "cal_green": (green, None, bold_ok),
-        "cal_yellow": (yellow, None, bold_ok),
-        "cal_magenta": (magenta, None, bold_ok),
-        "cal_blue": (blue, None, bold_ok),
-        "cal_red": (red, None, bold_ok),
-        "cal_white": (white, None, bold_ok),
+        "cal_cyan": (cyan, None, False),
+        "cal_green": (green, None, False),
+        "cal_yellow": (yellow, None, False),
+        "cal_magenta": (magenta, None, False),
+        "cal_blue": (blue, None, False),
+        "cal_red": (red, None, False),
+        "cal_white": (white, None, False),
     }
     return bg, styles
 
 
-def _draw_box_char(
+def _draw_vector_glyph(
     draw: ImageDraw.ImageDraw,
     ch: str,
+    style: str,
     x0: int,
     y0: int,
     cw: int,
     ch_h: int,
     fg: tuple[int, int, int],
 ) -> bool:
-    """Draw pixel-perfect vector box-drawing and block glyphs so lines connect with zero gaps."""
+    """Draw smooth, anti-aliased-feeling pixel-connected glyphs for lines, curves, and bars."""
     cx = x0 + cw // 2
     cy = y0 + ch_h // 2
-    lw = 2
+    # Slightly thicker stroke for sleek clock digits, ultra-thin 1px hairline for dividers
+    is_clock = style == "clock"
+    lw = 3 if is_clock else (1 if style == "border" else 2)
 
     if ch == "█":
         draw.rectangle([x0, y0, x0 + cw - 1, y0 + ch_h - 1], fill=fg)
         return True
-    if ch == "▓":
-        draw.rectangle([x0 + 1, y0 + 4, x0 + cw - 2, y0 + ch_h - 4], fill=fg)
+    if ch == "━":
+        draw.line([(x0, cy), (x0 + cw, cy)], fill=fg, width=4)
         return True
-    if ch == "░":
-        dim_fg = (max(25, fg[0] // 3), max(28, fg[1] // 3), max(34, fg[2] // 3))
-        draw.rectangle([x0 + 1, y0 + 4, x0 + cw - 2, y0 + ch_h - 4], fill=dim_fg)
-        return True
-
     if ch == "─":
         draw.line([(x0, cy), (x0 + cw, cy)], fill=fg, width=lw)
         return True
     if ch == "│":
         draw.line([(cx, y0), (cx, y0 + ch_h)], fill=fg, width=lw)
         return True
+    if ch == "╷":
+        draw.line([(cx, cy), (cx, y0 + ch_h)], fill=fg, width=lw)
+        return True
+    if ch == "╵":
+        draw.line([(cx, y0), (cx, cy)], fill=fg, width=lw)
+        return True
+    if ch == "╱":
+        draw.line([(x0, y0 + ch_h), (x0 + cw, y0)], fill=fg, width=lw)
+        return True
+
+    # Smooth rounded corners (╭ ╮ ╰ ╯) using quadratic-like circular arcs
+    rx = cw - (cx - x0)
+    ry = ch_h // 2
+    r = min(rx, ry)
+    if ch == "╭":
+        draw.arc([cx, cy, cx + 2 * r, cy + 2 * r], start=180, end=270, fill=fg, width=lw)
+        if cx + r < x0 + cw:
+            draw.line([(cx + r, cy), (x0 + cw, cy)], fill=fg, width=lw)
+        if cy + r < y0 + ch_h:
+            draw.line([(cx, cy + r), (cx, y0 + ch_h)], fill=fg, width=lw)
+        return True
+    if ch == "╮":
+        draw.arc([cx - 2 * r, cy, cx, cy + 2 * r], start=270, end=360, fill=fg, width=lw)
+        if cx - r > x0:
+            draw.line([(x0, cy), (cx - r, cy)], fill=fg, width=lw)
+        if cy + r < y0 + ch_h:
+            draw.line([(cx, cy + r), (cx, y0 + ch_h)], fill=fg, width=lw)
+        return True
+    if ch == "╰":
+        draw.arc([cx, cy - 2 * r, cx + 2 * r, cy], start=90, end=180, fill=fg, width=lw)
+        if cx + r < x0 + cw:
+            draw.line([(cx + r, cy), (x0 + cw, cy)], fill=fg, width=lw)
+        if cy - r > y0:
+            draw.line([(cx, y0), (cx, cy - r)], fill=fg, width=lw)
+        return True
+    if ch == "╯":
+        draw.arc([cx - 2 * r, cy - 2 * r, cx, cy], start=0, end=90, fill=fg, width=lw)
+        if cx - r > x0:
+            draw.line([(x0, cy), (cx - r, cy)], fill=fg, width=lw)
+        if cy - r > y0:
+            draw.line([(cx, y0), (cx, cy - r)], fill=fg, width=lw)
+        return True
+
+    # Sharp corners and junctions
     if ch == "┌":
         draw.line([(cx, cy), (x0 + cw, cy)], fill=fg, width=lw)
         draw.line([(cx, cy), (cx, y0 + ch_h)], fill=fg, width=lw)
@@ -246,40 +291,47 @@ def render_canvas_to_png(
     dimmed: bool,
     caption: str,
 ) -> None:
-    font_size = 18
+    # Render at 2x supersampling then downsample with LANCZOS for silky-smooth curves & text!
+    scale = 2
+    font_size = 18 * scale
     font_reg = ImageFont.truetype(FONT_REGULAR, font_size)
     font_bold = ImageFont.truetype(FONT_BOLD, font_size)
-    font_cap = ImageFont.truetype(FONT_REGULAR, 13)
+    font_cap = ImageFont.truetype(FONT_REGULAR, 13 * scale)
 
     cw = int(round(font_reg.getlength("M")))
-    ch_h = 22
-    pad_x = 22
-    pad_y = 18
-    titlebar_h = 30
+    ch_h = 23 * scale
+    pad_x = 24 * scale
+    pad_y = 18 * scale
+    titlebar_h = 30 * scale
 
     img_w = canvas.width * cw + pad_x * 2
     img_h = canvas.height * ch_h + pad_y * 2 + titlebar_h
 
     bg_rgb, styles = _palette(theme, dimmed)
-    outer_bg = (18, 22, 30)
-    bar_bg = (24, 29, 39)
-    frame_border = (46, 54, 70)
+    outer_bg = (16, 20, 28)
+    bar_bg = (21, 26, 36)
+    frame_border = (40, 48, 64)
 
     img = Image.new("RGB", (img_w, img_h), outer_bg)
     draw = ImageDraw.Draw(img)
 
-    # Outer terminal card & top TTY header bar
-    draw.rounded_rectangle([0, 0, img_w - 1, img_h - 1], radius=10, fill=bg_rgb, outline=frame_border, width=1)
-    draw.rounded_rectangle([1, 1, img_w - 2, titlebar_h], radius=10, fill=bar_bg)
-    draw.rectangle([1, titlebar_h - 10, img_w - 2, titlebar_h], fill=bar_bg)
-    draw.line([(1, titlebar_h), (img_w - 2, titlebar_h)], fill=frame_border, width=1)
+    # Outer sleek monitor card & subtle top TTY header bar
+    draw.rounded_rectangle(
+        [0, 0, img_w - 1, img_h - 1],
+        radius=12 * scale,
+        fill=bg_rgb,
+        outline=frame_border,
+        width=scale,
+    )
+    draw.rounded_rectangle([scale, scale, img_w - 2 * scale, titlebar_h], radius=12 * scale, fill=bar_bg)
+    draw.rectangle([scale, titlebar_h - 12 * scale, img_w - 2 * scale, titlebar_h], fill=bar_bg)
+    draw.line([(scale, titlebar_h), (img_w - 2 * scale, titlebar_h)], fill=frame_border, width=scale)
 
-    # Subtle status indicator dot + TTY caption (authentic Linux console vibe)
-    dot_color = (92, 224, 138) if theme != "amber" else (255, 191, 64)
+    dot_color = (112, 214, 150) if theme != "amber" else (248, 192, 86)
     if dimmed:
-        dot_color = (96, 110, 134)
-    draw.ellipse([14, 10, 24, 20], fill=dot_color)
-    draw.text((34, 8), caption, fill=(154, 166, 186), font=font_cap)
+        dot_color = (90, 104, 128)
+    draw.ellipse([14 * scale, 10 * scale, 24 * scale, 20 * scale], fill=dot_color)
+    draw.text((34 * scale, 8 * scale), caption, fill=(144, 156, 178), font=font_cap)
 
     origin_x = pad_x
     origin_y = titlebar_h + pad_y
@@ -295,14 +347,16 @@ def render_canvas_to_png(
                 draw.rectangle([x0, y0, x0 + cw, y0 + ch_h], fill=bg_override)
             if ch == " ":
                 continue
-            if _draw_box_char(draw, ch, x0, y0, cw, ch_h, fg):
+            if _draw_vector_glyph(draw, ch, style, x0, y0, cw, ch_h, fg):
                 continue
 
             font = font_bold if is_bold else font_reg
-            draw.text((x0, y0 + 1), ch, fill=fg, font=font)
+            draw.text((x0, y0 + scale), ch, fill=fg, font=font)
 
+    # Downsample 2x -> 1x with LANCZOS for crisp anti-aliased rounded clock & borders
+    final_img = img.resize((img_w // scale, img_h // scale), Image.Resampling.LANCZOS)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    img.save(out_path, format="PNG", optimize=True)
+    final_img.save(out_path, format="PNG", optimize=True)
 
 
 def _sample_calendar(now: datetime) -> CalendarSnapshot:
@@ -497,11 +551,13 @@ def _sample_weather(
 
 def generate_all() -> None:
     specs = [
-        # 1. Hero default theme (morning, active NOW badge + sunny/partly cloudy)
+        # 1. Hero default theme — minimal frameless chrome + sleek thin-line clock
         {
             "filename": "dashboard-default.png",
             "now": datetime(2026, 12, 27, 9, 42, tzinfo=TZ),
             "theme": "default",
+            "clock_style": "sleek",
+            "border_style": "minimal",
             "clock_24h": False,
             "dimmed": False,
             "units": "imperial",
@@ -512,13 +568,15 @@ def generate_all() -> None:
             "humidity": 64,
             "wind": 7.0,
             "is_day": True,
-            "caption": "tty1  •  pidash (default theme)  •  Raspberry Pi OS Lite  •  multi-user.target  •  120×33",
+            "caption": "tty1  •  pidash (default theme · sleek clock · minimal chrome)  •  Raspberry Pi OS Lite  •  120×33",
         },
-        # 2. Retro Amber theme (24-hour clock, evening active event, clear sky)
+        # 2. Retro Amber theme — 24h clock + rounded frame option
         {
             "filename": "theme-amber.png",
             "now": datetime(2026, 12, 27, 19, 15, tzinfo=TZ),
             "theme": "amber",
+            "clock_style": "sleek",
+            "border_style": "rounded",
             "clock_24h": True,
             "dimmed": False,
             "units": "imperial",
@@ -529,13 +587,15 @@ def generate_all() -> None:
             "humidity": 58,
             "wind": 5.0,
             "is_day": True,
-            "caption": "tty1  •  pidash --theme amber (24h clock)  •  120×33",
+            "caption": "tty1  •  pidash --theme amber --border-style rounded (24h)  •  120×33",
         },
-        # 3. Classic Green Phosphor theme (rainy afternoon, metric units)
+        # 3. Classic Green Phosphor theme — rainy afternoon, metric units, minimal chrome
         {
             "filename": "theme-phosphor.png",
             "now": datetime(2026, 12, 27, 14, 25, tzinfo=TZ),
             "theme": "phosphor",
+            "clock_style": "sleek",
+            "border_style": "minimal",
             "clock_24h": False,
             "dimmed": False,
             "units": "metric",
@@ -548,11 +608,13 @@ def generate_all() -> None:
             "is_day": True,
             "caption": "tty1  •  pidash --theme phosphor (metric)  •  120×33",
         },
-        # 4. Night-Dim mode (clear night moon icon + dimmed palette)
+        # 4. Scheduled Night-Dim mode — clear night moon icon + dimmed minimal layout
         {
             "filename": "night-dim.png",
             "now": datetime(2026, 12, 27, 23, 10, tzinfo=TZ),
             "theme": "default",
+            "clock_style": "sleek",
+            "border_style": "minimal",
             "clock_24h": False,
             "dimmed": True,
             "units": "imperial",
@@ -574,12 +636,24 @@ def generate_all() -> None:
             display=DisplayConfig(
                 clock_24h=spec["clock_24h"],
                 theme=spec["theme"],
+                clock_style=spec["clock_style"],
+                border_style=spec["border_style"],
                 dim_start_hour=22 if spec["dimmed"] else None,
                 dim_end_hour=6 if spec["dimmed"] else None,
             ),
             weather=WeatherConfig(
                 location_name=spec["location"],
                 units=spec["units"],
+            ),
+            calendar=CalendarConfig(
+                enabled=True,
+                days_ahead=10,
+                feeds=(
+                    CalendarFeedConfig("Personal", "https://example.com/personal.ics", "cyan"),
+                    CalendarFeedConfig("Family", "https://example.com/family.ics", "green"),
+                    CalendarFeedConfig("Work", "https://example.com/work.ics", "yellow"),
+                    CalendarFeedConfig("Home", "https://example.com/home.ics", "magenta"),
+                ),
             ),
         )
         state = DashboardState(
@@ -602,27 +676,11 @@ def generate_all() -> None:
         )
         ui_state = UIRuntimeState(
             theme=spec["theme"],
+            clock_style=spec["clock_style"],
+            border_style=spec["border_style"],
             dim_override=True if spec["dimmed"] else None,
             show_status_bar=True,
             demo=False,
-        )
-        # Ensure calendar pane renders events even with feeds=() by setting demo=False -> wait:
-        # _render_calendar_pane checks `if not config.calendar.feeds and not demo:`!
-        # Let's include dummy feed definitions in cfg so status shows Online (not DEMO) and events render!
-        from pidash.config import CalendarConfig, CalendarFeedConfig
-
-        cfg = dataclasses.replace(
-            cfg,
-            calendar=CalendarConfig(
-                enabled=True,
-                days_ahead=10,
-                feeds=(
-                    CalendarFeedConfig("Personal", "https://example.com/personal.ics", "cyan"),
-                    CalendarFeedConfig("Family", "https://example.com/family.ics", "green"),
-                    CalendarFeedConfig("Work", "https://example.com/work.ics", "yellow"),
-                    CalendarFeedConfig("Home", "https://example.com/home.ics", "magenta"),
-                ),
-            ),
         )
 
         canvas = StyledBufferCanvas(height=33, width=120)

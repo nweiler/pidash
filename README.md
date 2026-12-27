@@ -6,7 +6,8 @@ A lightweight, zero-dependency Python `curses` wall dashboard designed as a self
 
 ## Features
 
-- **Big Crisp Clock & Date**: 5-row TTY-safe block clock (with automatic 3-row compact fallback for smaller screens), 12h/24h toggle, and live **"Up Next" / "NOW"** countdown banner.
+- **Sleek Thin-Line Clock & Date**: Airy 5-row rounded-line clock (with optional `block` retro style and automatic 3-row `compact` fallback), 12h/24h toggle, and gentle **`▸ NOW` / `▸ Next`** countdown banner.
+- **Calm, Low-Glare Layout**: Frameless `minimal` floating hairlines by default (plus optional `rounded` and `box` frames), bracket-free calendar labels, and thin horizontal precipitation bars.
 - **Weather & Multi-Day Forecast**: Powered by [Open-Meteo](https://open-meteo.com/) — **free, no API key required**, with current conditions, Feels Like, High/Low, Wind, Humidity, Sunrise/Sunset, pure-ASCII weather icons (never shows broken emoji boxes on Linux `tty1`), hourly strip, and 5-day forecast with precipitation bars.
 - **Multi-Calendar iCal (`.ics`) Agenda**: Pure-Python RFC 5545 parser supporting Google Calendar, Apple iCloud (`webcal://`), Outlook/M365 (including Windows timezone names), and local `.ics` files — with color-coded feeds, multi-day all-day events, and full `RRULE` recurrence expansion (`DAILY`, `WEEKLY`, `MONTHLY`, `YEARLY`, `EXDATE`, `RECURRENCE-ID`).
 - **Built for Unattended Pi Displays**:
@@ -17,9 +18,9 @@ A lightweight, zero-dependency Python `curses` wall dashboard designed as a self
 
 ## Themes & Night-Dim Gallery
 
-Cycle themes live with `t` or configure `theme = "..."` in `config.toml`:
+Cycle themes (`t`), clock styles (`c`), and border styles (`b`) live, or set them in `config.toml`:
 
-| Retro Amber (`--theme amber`, 24h) | Classic Green Phosphor (`--theme phosphor`, metric) |
+| Retro Amber (`--theme amber --border-style rounded`, 24h) | Classic Green Phosphor (`--theme phosphor`, metric) |
 | :---: | :---: |
 | ![pidash amber theme](docs/screenshots/theme-amber.png) | ![pidash phosphor theme](docs/screenshots/theme-phosphor.png) |
 
@@ -49,6 +50,8 @@ python3 -m pidash --demo --render-once --cols 120 --rows 33
 | --- | --- |
 | `r` | Refresh weather & calendar feeds now |
 | `t` | Cycle color theme (`default` / `amber` / `phosphor` / `mono`) |
+| `c` | Cycle clock style (`sleek` / `block` / `compact`) |
+| `b` | Cycle border style (`minimal` / `rounded` / `box`) |
 | `d` | Toggle night-dim mode |
 | `s` | Toggle bottom status bar |
 | `↑` / `↓` or `j` / `k` | Scroll calendar agenda |

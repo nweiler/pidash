@@ -19,6 +19,12 @@ date_format = "%A, %B %-d, %Y"
 # Color theme: "default", "amber", "phosphor", or "mono"
 theme = "default"
 
+# Clock digit style: "sleek" (thin rounded lines), "block" (solid retro blocks), or "compact" (3-row)
+clock_style = "sleek"
+
+# Layout chrome style: "minimal" (frameless floating hairlines), "rounded" (╭─╮ frame), or "box" (┌─┐ frame)
+border_style = "minimal"
+
 # Set true if your Linux console font lacks UTF-8 box-drawing characters.
 ascii_only = false
 

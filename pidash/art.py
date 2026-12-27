@@ -1,8 +1,8 @@
-"""TTY-safe big clock digits, ASCII weather icons, and box-drawing glyphs.
+"""TTY-safe clock digits, ASCII weather icons, and box-drawing glyphs.
 
-Designed specifically for Raspberry Pi OS Lite bare Linux virtual consoles (tty1)
-where PSF fonts (e.g. Uni2-Terminus, Lat15) support box drawing and full blocks
-reliably, while emojis and exotic Unicode often render as missing-glyph boxes.
+Designed for Raspberry Pi OS Lite bare Linux virtual consoles (tty1) and
+modern terminals, supporting sleek thin-line rounded digits, classic solid
+block digits, and pure-ASCII fallbacks.
 """
 
 from __future__ import annotations
@@ -24,13 +24,34 @@ class BoxChars:
     t_left: str
     cross: str
     bullet: str
+    now_mark: str
     bar_full: str
     bar_empty: str
     block: str
     deg: str
 
 
-UNICODE_BOX = BoxChars(
+ROUNDED_BOX = BoxChars(
+    tl="╭",
+    tr="╮",
+    bl="╰",
+    br="╯",
+    h="─",
+    v="│",
+    t_down="┬",
+    t_up="┴",
+    t_right="├",
+    t_left="┤",
+    cross="┼",
+    bullet="•",
+    now_mark="▸",
+    bar_full="━",
+    bar_empty="─",
+    block="█",
+    deg="°",
+)
+
+SHARP_BOX = BoxChars(
     tl="┌",
     tr="┐",
     bl="└",
@@ -42,9 +63,10 @@ UNICODE_BOX = BoxChars(
     t_right="├",
     t_left="┤",
     cross="┼",
-    bullet="●",
-    bar_full="▓",
-    bar_empty="░",
+    bullet="•",
+    now_mark=">",
+    bar_full="━",
+    bar_empty="─",
     block="█",
     deg="°",
 )
@@ -62,94 +84,99 @@ ASCII_BOX = BoxChars(
     t_left="+",
     cross="+",
     bullet="*",
-    bar_full="#",
-    bar_empty=".",
+    now_mark=">",
+    bar_full="=",
+    bar_empty="-",
     block="#",
     deg=" ",
 )
 
 
-def get_box_chars(ascii_only: bool) -> BoxChars:
-    return ASCII_BOX if ascii_only else UNICODE_BOX
+def get_box_chars(ascii_only: bool, border_style: str = "minimal") -> BoxChars:
+    if ascii_only:
+        return ASCII_BOX
+    if border_style == "box":
+        return SHARP_BOX
+    return ROUNDED_BOX
 
 
-# 5-row x 5-col bold digits (using '#' as placeholder replaced with box.block)
-_DIGITS_5X5: dict[str, tuple[str, ...]] = {
+# Sleek 5-row x 5-col thin rounded-line digits — airy and easy on the eyes
+_DIGITS_5_SLEEK: dict[str, tuple[str, ...]] = {
     "0": (
-        " ### ",
-        "#   #",
-        "#   #",
-        "#   #",
-        " ### ",
+        "╭───╮",
+        "│   │",
+        "│   │",
+        "│   │",
+        "╰───╯",
     ),
     "1": (
-        "  #  ",
-        " ##  ",
-        "  #  ",
-        "  #  ",
-        " ### ",
+        " ──╮ ",
+        "   │ ",
+        "   │ ",
+        "   │ ",
+        " ──┴─",
     ),
     "2": (
-        " ### ",
-        "#   #",
-        "  ## ",
-        " #   ",
-        "#####",
+        "╭───╮",
+        "    │",
+        "╭───╯",
+        "│    ",
+        "╰────",
     ),
     "3": (
-        "#### ",
-        "    #",
-        " ### ",
-        "    #",
-        "#### ",
+        "╭───╮",
+        "    │",
+        " ───┤",
+        "    │",
+        "╰───╯",
     ),
     "4": (
-        "#   #",
-        "#   #",
-        "#####",
-        "    #",
-        "    #",
+        "╷   ╷",
+        "│   │",
+        "╰───┤",
+        "    │",
+        "    ╵",
     ),
     "5": (
-        "#####",
-        "#    ",
-        "#### ",
-        "    #",
-        "#### ",
+        "╭────",
+        "│    ",
+        "╰───╮",
+        "    │",
+        "╰───╯",
     ),
     "6": (
-        " ### ",
-        "#    ",
-        "#### ",
-        "#   #",
-        " ### ",
+        "╭───╮",
+        "│    ",
+        "├───╮",
+        "│   │",
+        "╰───╯",
     ),
     "7": (
-        "#####",
-        "   # ",
-        "  #  ",
-        " #   ",
-        " #   ",
+        "────╮",
+        "    │",
+        "   ╱ ",
+        "  │  ",
+        "  ╵  ",
     ),
     "8": (
-        " ### ",
-        "#   #",
-        " ### ",
-        "#   #",
-        " ### ",
+        "╭───╮",
+        "│   │",
+        "├───┤",
+        "│   │",
+        "╰───╯",
     ),
     "9": (
-        " ### ",
-        "#   #",
-        " ####",
-        "    #",
-        " ### ",
+        "╭───╮",
+        "│   │",
+        "╰───┤",
+        "    │",
+        "╰───╯",
     ),
     ":": (
         "   ",
-        " # ",
+        " • ",
         "   ",
-        " # ",
+        " • ",
         "   ",
     ),
     " ": (
@@ -161,76 +188,94 @@ _DIGITS_5X5: dict[str, tuple[str, ...]] = {
     ),
 }
 
-# Compact 3-row x 3-col digits for smaller screens (< 24 rows or narrow width)
-_DIGITS_3X3: dict[str, tuple[str, ...]] = {
-    "0": ("###", "# #", "###"),
-    "1": (" # ", " # ", "###"),
-    "2": ("###", " ##", "###"),
-    "3": ("###", " ##", "###"),
-    "4": ("# #", "###", "  #"),
-    "5": ("###", "## ", "###"),
-    "6": ("#  ", "###", "###"),
-    "7": ("###", "  #", "  #"),
-    "8": ("###", "###", "###"),
-    "9": ("###", "###", "  #"),
-    ":": (" ", "#", "#"),
-    " ": ("  ", "  ", "  "),
+# Pure-ASCII sleek 5-row digits (used when ascii_only=True and clock_style='sleek')
+_DIGITS_5_SLEEK_ASCII: dict[str, tuple[str, ...]] = {
+    "0": (".---.", "|   |", "|   |", "|   |", "'---'"),
+    "1": ("  /| ", "   | ", "   | ", "   | ", " --+-"),
+    "2": (".---.", "    |", ".---'", "|    ", "'----"),
+    "3": (".---.", "    |", " ---|", "    |", "'---'"),
+    "4": ("|   |", "|   |", "'---|", "    |", "    |"),
+    "5": (".----", "|    ", "'---.", "    |", "'---'"),
+    "6": (".---.", "|    ", "+---.", "|   |", "'---'"),
+    "7": ("----.", "    |", "   / ", "  |  ", "  |  "),
+    "8": (".---.", "|   |", "+---+", "|   |", "'---'"),
+    "9": (".---.", "|   |", "'---|", "    |", "'---'"),
+    ":": ("   ", " o ", "   ", " o ", "   "),
+    " ": ("   ", "   ", "   ", "   ", "   "),
 }
 
-# Actually make compact 3-row digits cleanly distinct using box lines:
+# Classic 5-row x 5-col bold block digits (optional via clock_style='block')
+_DIGITS_5_BLOCK: dict[str, tuple[str, ...]] = {
+    "0": (" ### ", "#   #", "#   #", "#   #", " ### "),
+    "1": ("  #  ", " ##  ", "  #  ", "  #  ", " ### "),
+    "2": (" ### ", "#   #", "  ## ", " #   ", "#####"),
+    "3": ("#### ", "    #", " ### ", "    #", "#### "),
+    "4": ("#   #", "#   #", "#####", "    #", "    #"),
+    "5": ("#####", "#    ", "#### ", "    #", "#### "),
+    "6": (" ### ", "#    ", "#### ", "#   #", " ### "),
+    "7": ("#####", "   # ", "  #  ", " #   ", " #   "),
+    "8": (" ### ", "#   #", " ### ", "#   #", " ### "),
+    "9": (" ### ", "#   #", " ####", "    #", " ### "),
+    ":": ("   ", " # ", "   ", " # ", "   "),
+    " ": ("   ", "   ", "   ", "   ", "   "),
+}
+
+# Compact 3-row rounded-line digits for smaller screens (< 23 rows or narrow width)
 _DIGITS_3_LINE: dict[str, tuple[str, ...]] = {
-    "0": ("┌─┐", "│ │", "└─┘"),
-    "1": (" ┐ ", " │ ", " ┴ "),
-    "2": ("──┐", "┌─┘", "└──"),
-    "3": ("──┐", " ─┤", "──┘"),
-    "4": ("┐ ┐", "└─┤", "  ┘"),
-    "5": ("┌──", "└─┐", "──┘"),
-    "6": ("┌──", "├─┐", "└─┘"),
-    "7": ("──┐", "  │", "  ╵"),
-    "8": ("┌─┐", "├─┤", "└─┘"),
-    "9": ("┌─┐", "└─┤", "──┘"),
+    "0": ("╭─╮", "│ │", "╰─╯"),
+    "1": (" ╱│", "  │", " ─┴"),
+    "2": ("──╮", "╭─╯", "╰──"),
+    "3": ("──╮", " ─┤", "──╯"),
+    "4": ("│ │", "╰─┤", "  │"),
+    "5": ("╭──", "╰─╮", "──╯"),
+    "6": ("╭──", "├─╮", "╰─╯"),
+    "7": ("──╮", " ╱ ", " │ "),
+    "8": ("╭─╮", "├─┤", "╰─╯"),
+    "9": ("╭─╮", "╰─┤", "──╯"),
     ":": (" ", "•", "•"),
     " ": (" ", " ", " "),
 }
 
 _DIGITS_3_ASCII: dict[str, tuple[str, ...]] = {
-    "0": ("+-+", "| |", "+-+"),
-    "1": (" | ", " | ", " | "),
-    "2": ("--+", "+-+", "+--"),
-    "3": ("--+", " -+", "--+"),
-    "4": ("| |", "+-+", "  |"),
-    "5": ("+--", "+-+", "--+"),
-    "6": ("+--", "+-+", "+-+"),
-    "7": ("--+", "  |", "  |"),
-    "8": ("+-+", "+-+", "+-+"),
-    "9": ("+-+", "+-+", "--+"),
+    "0": (".-.", "| |", "'-'"),
+    "1": (" /|", "  |", " -+"),
+    "2": ("--.", ".-'", "'--"),
+    "3": ("--.", " -|", "--'"),
+    "4": ("| |", "'-|", "  |"),
+    "5": (".--", "'-.", "--'"),
+    "6": (".--", "+-.", "'-'"),
+    "7": ("--.", " / ", " | "),
+    "8": (".-.", "+-+", "'-'"),
+    "9": (".-.", "'-|", "--'"),
     ":": (" ", ":", ":"),
     " ": (" ", " ", " "),
 }
 
 
-def render_big_clock(text: str, compact: bool = False, ascii_only: bool = False) -> list[str]:
-    """Render a time string like '02:45' into 5-row (or 3-row compact) lines."""
-    if compact:
+def render_big_clock(
+    text: str,
+    compact: bool = False,
+    ascii_only: bool = False,
+    style: str = "sleek",
+) -> list[str]:
+    """Render a time string like '09:42' into 5-row (or 3-row compact) lines."""
+    if compact or style == "compact":
         glyphs = _DIGITS_3_ASCII if ascii_only else _DIGITS_3_LINE
-        rows = 3
-        sep = " "
-        lines = []
-        for r in range(rows):
-            parts = [glyphs.get(ch, glyphs[" "])[r] for ch in text]
-            lines.append(sep.join(parts))
-        return lines
+        return [" ".join(glyphs.get(ch, glyphs[" "])[r] for ch in text) for r in range(3)]
 
-    block = "#" if ascii_only else "█"
-    rows = 5
-    lines = []
-    for r in range(rows):
-        parts = [_DIGITS_5X5.get(ch, _DIGITS_5X5[" "])[r].replace("#", block) for ch in text]
-        lines.append(" ".join(parts))
-    return lines
+    if style == "block":
+        block = "#" if ascii_only else "█"
+        return [
+            " ".join(_DIGITS_5_BLOCK.get(ch, _DIGITS_5_BLOCK[" "])[r].replace("#", block) for ch in text)
+            for r in range(5)
+        ]
+
+    # Default: sleek thin-line rounded digits
+    glyphs = _DIGITS_5_SLEEK_ASCII if ascii_only else _DIGITS_5_SLEEK
+    return [" ".join(glyphs.get(ch, glyphs[" "])[r] for ch in text) for r in range(5)]
 
 
-# 4-row x 11-col pure-ASCII weather icons (100% safe on bare Linux TTY)
+# 4-row x 11-col light pure-ASCII weather icons (100% safe on bare Linux TTY)
 WEATHER_ICONS: dict[str, tuple[str, str, str, str]] = {
     "clear": (
         r"   \  |  / ",
@@ -295,7 +340,7 @@ def get_weather_icon(kind: str) -> tuple[str, str, str, str]:
 
 
 def format_precip_bar(percent: int, width: int, box: BoxChars) -> str:
-    """Render a compact visual precipitation bar of exact `width` characters."""
+    """Render a sleek horizontal precipitation bar of exact `width` characters."""
     clamped = max(0, min(100, percent))
     filled = int(round((clamped / 100.0) * width))
     return (box.bar_full * filled) + (box.bar_empty * (width - filled))

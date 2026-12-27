@@ -16,6 +16,8 @@ except ModuleNotFoundError:  # pragma: no cover
 
 VALID_COLORS = ("cyan", "green", "yellow", "magenta", "blue", "red", "white")
 VALID_THEMES = ("default", "amber", "phosphor", "mono")
+VALID_CLOCK_STYLES = ("sleek", "block", "compact")
+VALID_BORDER_STYLES = ("minimal", "rounded", "box")
 
 
 @dataclass(frozen=True)
@@ -24,6 +26,8 @@ class DisplayConfig:
     show_seconds: bool = False
     date_format: str = "%A, %B %-d, %Y"
     theme: str = "default"
+    clock_style: str = "sleek"
+    border_style: str = "minimal"
     ascii_only: bool = False
     show_status_bar: bool = True
     kiosk_mode: bool = False
@@ -136,6 +140,12 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
     theme = str(disp_raw.get("theme", "default")).lower()
     if theme not in VALID_THEMES:
         theme = "default"
+    clock_style = str(disp_raw.get("clock_style", "sleek")).lower()
+    if clock_style not in VALID_CLOCK_STYLES:
+        clock_style = "sleek"
+    border_style = str(disp_raw.get("border_style", "minimal")).lower()
+    if border_style not in VALID_BORDER_STYLES:
+        border_style = "minimal"
     dim_start = disp_raw.get("dim_start_hour")
     dim_end = disp_raw.get("dim_end_hour")
     display = DisplayConfig(
@@ -143,6 +153,8 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
         show_seconds=bool(disp_raw.get("show_seconds", False)),
         date_format=str(disp_raw.get("date_format", "%A, %B %-d, %Y")),
         theme=theme,
+        clock_style=clock_style,
+        border_style=border_style,
         ascii_only=bool(disp_raw.get("ascii_only", False)),
         show_status_bar=bool(disp_raw.get("show_status_bar", True)),
         kiosk_mode=bool(disp_raw.get("kiosk_mode", False)),

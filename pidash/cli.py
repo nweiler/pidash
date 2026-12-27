@@ -8,7 +8,7 @@ import sys
 from datetime import datetime
 
 from . import __version__
-from .config import VALID_THEMES, load_config
+from .config import VALID_BORDER_STYLES, VALID_CLOCK_STYLES, VALID_THEMES, load_config
 from .ical import fetch_calendars, make_demo_calendar
 from .models import resolve_timezone
 from .state import DashboardState
@@ -26,6 +26,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--kiosk", action="store_true", help="Kiosk mode: disable 'q' exit key (use SIGTERM/Ctrl+C)")
     parser.add_argument("--ascii", action="store_true", help="Use pure ASCII characters instead of Unicode box drawing")
     parser.add_argument("--theme", choices=VALID_THEMES, help="Override color theme")
+    parser.add_argument("--clock-style", choices=VALID_CLOCK_STYLES, help="Override clock digit style (sleek/block/compact)")
+    parser.add_argument("--border-style", choices=VALID_BORDER_STYLES, help="Override layout frame style (minimal/rounded/box)")
     parser.add_argument("--check-config", action="store_true", help="Validate config and print summary, then exit")
     parser.add_argument(
         "--render-once",
@@ -54,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
         kiosk_mode=True if args.kiosk else config.display.kiosk_mode,
         ascii_only=True if args.ascii else config.display.ascii_only,
         theme=args.theme if args.theme else config.display.theme,
+        clock_style=args.clock_style if args.clock_style else config.display.clock_style,
+        border_style=args.border_style if args.border_style else config.display.border_style,
     )
     config = dataclasses.replace(config, display=display)
     tz = resolve_timezone(config.timezone)
@@ -62,7 +66,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"pidash {__version__}")
         print(f"Config file : {config_path or '(none — using defaults)'}")
         print(f"Timezone    : {config.timezone} -> {tz}")
-        print(f"Theme       : {config.display.theme} (ascii_only={config.display.ascii_only}, kiosk={config.display.kiosk_mode})")
+        print(
+            f"Theme       : {config.display.theme} (clock={config.display.clock_style}, "
+            f"border={config.display.border_style}, ascii_only={config.display.ascii_only}, kiosk={config.display.kiosk_mode})"
+        )
         print(
             f"Weather     : enabled={config.weather.enabled}, location={config.weather.location_name!r}, "
             f"coords=({config.weather.latitude}, {config.weather.longitude}), units={config.weather.units}"
@@ -103,6 +110,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         ui_state = UIRuntimeState(
             theme=config.display.theme,
+            clock_style=config.display.clock_style,
+            border_style=config.display.border_style,
             show_status_bar=config.display.show_status_bar,
             demo=args.demo,
             config_path=config_path,

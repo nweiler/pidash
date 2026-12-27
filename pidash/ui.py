@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Protocol
 
 from .art import BoxChars, format_precip_bar, get_box_chars, get_weather_icon, render_big_clock
-from .config import VALID_THEMES, AppConfig
+from .config import VALID_BORDER_STYLES, VALID_CLOCK_STYLES, VALID_THEMES, AppConfig
 from .models import CalendarEvent, CalendarSnapshot, WeatherSnapshot
 from .state import DashboardState, DashboardStore
 from .weather import describe_wmo, wmo_icon_kind
@@ -87,15 +87,15 @@ class CursesCanvas:
                 "normal": dim_flag,
                 "bold": bold_flag | dim_flag,
                 "dim": curses.A_DIM,
-                "border": curses.A_DIM if self._dimmed else 0,
+                "border": curses.A_DIM,
                 "accent": bold_flag | dim_flag,
                 "title": bold_flag | dim_flag,
                 "clock": bold_flag | dim_flag,
                 "temp": bold_flag | dim_flag,
-                "now_badge": curses.A_REVERSE | bold_flag,
+                "now_badge": bold_flag | dim_flag,
                 "warn": bold_flag | dim_flag,
                 "error": curses.A_REVERSE,
-                "status": curses.A_DIM if self._dimmed else 0,
+                "status": curses.A_DIM,
                 "cal_cyan": bold_flag | dim_flag,
                 "cal_green": bold_flag | dim_flag,
                 "cal_yellow": bold_flag | dim_flag,
@@ -112,7 +112,7 @@ class CursesCanvas:
         except curses.error:
             bg = curses.COLOR_BLACK
 
-        # Pair allocations (safe within standard 8-color Linux TTY!)
+        # Pair allocations (safe within standard 8-color Linux TTY)
         pair_defs = {
             1: (curses.COLOR_WHITE, bg),
             2: (curses.COLOR_CYAN, bg),
@@ -121,9 +121,6 @@ class CursesCanvas:
             5: (curses.COLOR_MAGENTA, bg),
             6: (curses.COLOR_BLUE, bg),
             7: (curses.COLOR_RED, bg),
-            8: (curses.COLOR_BLACK, curses.COLOR_CYAN),
-            9: (curses.COLOR_BLACK, curses.COLOR_YELLOW),
-            10: (curses.COLOR_BLACK, curses.COLOR_GREEN),
         }
         for pair_id, (fg, pbg) in pair_defs.items():
             try:
@@ -149,7 +146,7 @@ class CursesCanvas:
                 "title": p_yellow | bold_flag | dim_flag,
                 "clock": p_yellow | bold_flag | dim_flag,
                 "temp": p_yellow | bold_flag | dim_flag,
-                "now_badge": curses.color_pair(9) | bold_flag,
+                "now_badge": p_yellow | bold_flag | dim_flag,
                 "warn": p_red | bold_flag | dim_flag,
                 "error": p_red | bold_flag,
                 "status": p_yellow | curses.A_DIM,
@@ -171,7 +168,7 @@ class CursesCanvas:
                 "title": p_green | bold_flag | dim_flag,
                 "clock": p_green | bold_flag | dim_flag,
                 "temp": p_green | bold_flag | dim_flag,
-                "now_badge": curses.color_pair(10) | bold_flag,
+                "now_badge": p_green | bold_flag | dim_flag,
                 "warn": p_yellow | bold_flag | dim_flag,
                 "error": p_red | bold_flag,
                 "status": p_green | curses.A_DIM,
@@ -184,27 +181,27 @@ class CursesCanvas:
                 "cal_white": p_white | dim_flag,
             }
         else:
-            # Default crisp modern dark dashboard palette
+            # Soft, eye-friendly dark wall-display palette
             self._attrs = {
                 "normal": p_white | dim_flag,
                 "bold": p_white | bold_flag | dim_flag,
                 "dim": p_white | curses.A_DIM,
-                "border": p_blue | dim_flag if not self._dimmed else p_white | curses.A_DIM,
+                "border": p_white | curses.A_DIM,
                 "accent": p_cyan | bold_flag | dim_flag,
                 "title": p_cyan | bold_flag | dim_flag,
                 "clock": p_white | bold_flag | dim_flag,
                 "temp": p_yellow | bold_flag | dim_flag,
-                "now_badge": curses.color_pair(8) | bold_flag,
+                "now_badge": p_cyan | bold_flag | dim_flag,
                 "warn": p_yellow | bold_flag | dim_flag,
                 "error": p_red | bold_flag,
                 "status": p_white | curses.A_DIM,
-                "cal_cyan": p_cyan | bold_flag | dim_flag,
-                "cal_green": p_green | bold_flag | dim_flag,
-                "cal_yellow": p_yellow | bold_flag | dim_flag,
-                "cal_magenta": p_magenta | bold_flag | dim_flag,
-                "cal_blue": p_blue | bold_flag | dim_flag,
-                "cal_red": p_red | bold_flag | dim_flag,
-                "cal_white": p_white | bold_flag | dim_flag,
+                "cal_cyan": p_cyan | dim_flag,
+                "cal_green": p_green | dim_flag,
+                "cal_yellow": p_yellow | dim_flag,
+                "cal_magenta": p_magenta | dim_flag,
+                "cal_blue": p_blue | dim_flag,
+                "cal_red": p_red | dim_flag,
+                "cal_white": p_white | dim_flag,
             }
 
     def put(self, y: int, x: int, text: str, style: str = "normal") -> None:
@@ -232,6 +229,8 @@ class CursesCanvas:
 @dataclass
 class UIRuntimeState:
     theme: str = "default"
+    clock_style: str = "sleek"
+    border_style: str = "minimal"
     dim_override: bool | None = None
     show_help: bool = False
     show_status_bar: bool = True
@@ -256,16 +255,6 @@ def _safe_strftime(dt: datetime, fmt: str) -> str:
         return dt.strftime(fmt)
     except ValueError:
         return dt.strftime(fmt.replace("%-", "%"))
-
-
-def _truncate(text: str, width: int) -> str:
-    if width <= 0:
-        return ""
-    if len(text) <= width:
-        return text
-    if width <= 2:
-        return text[:width]
-    return text[: width - 1] + "…" if width >= 4 else text[:width]
 
 
 def _truncate_ascii_safe(text: str, width: int, ascii_only: bool) -> str:
@@ -313,15 +302,12 @@ def _format_countdown(delta: timedelta) -> str:
 
 def _find_up_next(events: tuple[CalendarEvent, ...], now: datetime) -> tuple[str, CalendarEvent] | None:
     """Return ('NOW', event) for an active timed event, or ('NEXT', event) for the next upcoming one."""
-    # Prefer currently running timed event
     for ev in events:
         if not ev.all_day and ev.start <= now < ev.end:
             return ("NOW", ev)
-    # Next upcoming timed event
     for ev in events:
         if not ev.all_day and ev.start > now:
             return ("NEXT", ev)
-    # Fallback: all-day event today or upcoming
     today = now.date()
     for ev in events:
         if ev.all_day and ev.end.date() > today:
@@ -378,21 +364,37 @@ def render_dashboard(
     h = canvas.height
     w = canvas.width
     ascii_only = config.display.ascii_only
-    box = get_box_chars(ascii_only)
+    border_style = ui_state.border_style or config.display.border_style
+    clock_style = ui_state.clock_style or config.display.clock_style
+    box = get_box_chars(ascii_only, border_style=border_style)
 
     if h < 12 or w < 44:
         msg = f"pidash needs >= 44x12 (now {w}x{h})"
         canvas.put(h // 2, max(0, (w - len(msg)) // 2), msg, "warn")
         return
 
-    compact_header = (h < 23) or (w < 92)
+    minimal = border_style == "minimal"
+    compact_header = (h < 23) or (w < 92) or (clock_style == "compact")
     header_rows = 3 if compact_header else 5
-    header_div_y = 1 + header_rows
+
+    # In minimal mode, add a clean 1-row top breathing margin when tall enough
+    top_pad = 1 if (minimal and h >= 26) else (0 if minimal else 1)
+    header_y0 = top_pad
+    header_div_y = header_y0 + header_rows + (1 if (minimal and h >= 26) else 0)
 
     show_status = ui_state.show_status_bar and h >= 16
-    status_div_y = h - 3 if show_status else h - 1
-    body_top_y = header_div_y + 1
-    body_bottom_y = status_div_y - 1
+    if minimal:
+        status_y = h - 1
+        status_div_y = h - 2 if show_status else h
+        body_top_y = header_div_y + (2 if h >= 28 else 1)
+        body_bottom_y = (status_div_y - 1) if show_status else (h - 1)
+        outer_pad = 2
+    else:
+        status_y = h - 2
+        status_div_y = h - 3 if show_status else h - 1
+        body_top_y = header_div_y + 1
+        body_bottom_y = status_div_y - 1
+        outer_pad = 2
 
     # Split point between Calendar (left) and Weather Forecast (right)
     if config.weather.enabled and config.calendar.enabled:
@@ -402,41 +404,49 @@ def render_dashboard(
     else:
         split_x = 0
 
-    # --- 1. Draw outer frame and grid lines ---
-    canvas.put(0, 0, box.tl + (box.h * (w - 2)) + box.tr, "border")
-    for y in range(1, h - 1):
-        canvas.put(y, 0, box.v, "border")
-        canvas.put(y, w - 1, box.v, "border")
-    canvas.put(h - 1, 0, box.bl + (box.h * (w - 2)) + box.br, "border")
+    # --- 1. Draw subtle chrome (minimal floating hairlines vs rounded/sharp frame) ---
+    if minimal:
+        line_w = max(0, w - outer_pad * 2)
+        canvas.put(header_div_y, outer_pad, box.h * line_w, "border")
+        if 0 < split_x < w - outer_pad:
+            # Floating vertical hairline separating Calendar and Forecast
+            for y in range(body_top_y, body_bottom_y):
+                canvas.put(y, split_x, box.v, "border")
+        if show_status:
+            canvas.put(status_div_y, outer_pad, box.h * line_w, "border")
+    else:
+        canvas.put(0, 0, box.tl + (box.h * (w - 2)) + box.tr, "border")
+        for y in range(1, h - 1):
+            canvas.put(y, 0, box.v, "border")
+            canvas.put(y, w - 1, box.v, "border")
+        canvas.put(h - 1, 0, box.bl + (box.h * (w - 2)) + box.br, "border")
 
-    # Header bottom divider
-    canvas.put(header_div_y, 0, box.t_right + (box.h * (w - 2)) + box.t_left, "border")
+        canvas.put(header_div_y, 0, box.t_right + (box.h * (w - 2)) + box.t_left, "border")
 
-    # Vertical split column through header & body
-    if 0 < split_x < w - 1:
-        canvas.put(0, split_x, box.t_down, "border")
-        for y in range(1, header_div_y):
-            canvas.put(y, split_x, box.v, "border")
-        canvas.put(header_div_y, split_x, box.cross, "border")
-        for y in range(body_top_y, status_div_y):
-            canvas.put(y, split_x, box.v, "border")
-        canvas.put(status_div_y, split_x, box.t_up, "border")
-
-    # Status bar divider
-    if show_status:
-        canvas.put(status_div_y, 0, box.t_right + (box.h * (w - 2)) + box.t_left, "border")
         if 0 < split_x < w - 1:
+            canvas.put(0, split_x, box.t_down, "border")
+            for y in range(1, header_div_y):
+                canvas.put(y, split_x, box.v, "border")
+            canvas.put(header_div_y, split_x, box.cross, "border")
+            for y in range(body_top_y, status_div_y):
+                canvas.put(y, split_x, box.v, "border")
             canvas.put(status_div_y, split_x, box.t_up, "border")
 
-    # --- 2. Header Left: Big Clock + Date + Up Next ---
-    left_hdr_end = split_x if split_x > 0 else w - 1
+        if show_status:
+            canvas.put(status_div_y, 0, box.t_right + (box.h * (w - 2)) + box.t_left, "border")
+            if 0 < split_x < w - 1:
+                canvas.put(status_div_y, split_x, box.t_up, "border")
+
+    # --- 2. Header Left: Clock + Date + Up Next ---
+    left_hdr_end = split_x if split_x > 0 else w - outer_pad
     _render_header_clock_and_date(
         canvas=canvas,
-        x0=2,
-        y0=1,
-        width=max(0, left_hdr_end - 3),
+        x0=outer_pad,
+        y0=header_y0,
+        width=max(0, left_hdr_end - outer_pad - 2),
         height=header_rows,
         compact=compact_header,
+        clock_style=clock_style,
         config=config,
         now=now,
         calendar=state.calendar,
@@ -444,12 +454,14 @@ def render_dashboard(
     )
 
     # --- 3. Header Right: Current Weather Summary ---
-    if config.weather.enabled and split_x < w - 2:
+    if config.weather.enabled and split_x < w - outer_pad - 2:
+        right_x0 = split_x + 3 if minimal else split_x + 2
+        right_w = max(0, (w - outer_pad) - right_x0)
         _render_header_weather(
             canvas=canvas,
-            x0=split_x + 2,
-            y0=1,
-            width=max(0, (w - 2) - (split_x + 2)),
+            x0=right_x0,
+            y0=header_y0,
+            width=right_w,
             height=header_rows,
             weather=state.weather,
             weather_error=state.weather_error,
@@ -460,11 +472,12 @@ def render_dashboard(
 
     # --- 4. Body Left: Calendar ---
     if config.calendar.enabled and split_x > 4 and body_bottom_y >= body_top_y:
+        cal_w = max(0, split_x - outer_pad - 2)
         _render_calendar_pane(
             canvas=canvas,
-            x0=2,
+            x0=outer_pad,
             y0=body_top_y,
-            width=max(0, split_x - 3),
+            width=cal_w,
             height=(body_bottom_y - body_top_y + 1),
             calendar=state.calendar,
             calendar_error=state.calendar_error,
@@ -478,11 +491,13 @@ def render_dashboard(
 
     # --- 5. Body Right: Weather Icon, Hourly Strip & 5-Day Forecast ---
     if config.weather.enabled and split_x < w - 4 and body_bottom_y >= body_top_y:
+        wx_x0 = split_x + 3 if minimal else split_x + 2
+        wx_w = max(0, (w - outer_pad) - wx_x0)
         _render_weather_pane(
             canvas=canvas,
-            x0=split_x + 2,
+            x0=wx_x0,
             y0=body_top_y,
-            width=max(0, (w - 2) - (split_x + 2)),
+            width=wx_w,
             height=(body_bottom_y - body_top_y + 1),
             weather=state.weather,
             weather_error=state.weather_error,
@@ -495,9 +510,9 @@ def render_dashboard(
     if show_status:
         _render_status_bar(
             canvas=canvas,
-            y=h - 2,
-            x0=2,
-            width=max(0, w - 4),
+            y=status_y,
+            x0=outer_pad,
+            width=max(0, w - outer_pad * 2),
             state=state,
             config=config,
             now=now,
@@ -517,6 +532,7 @@ def _render_header_clock_and_date(
     width: int,
     height: int,
     compact: bool,
+    clock_style: str,
     config: AppConfig,
     now: datetime,
     calendar: CalendarSnapshot | None,
@@ -530,24 +546,22 @@ def _render_header_clock_and_date(
         hour_12 = now.hour % 12 or 12
         sec_part = f":{now.second:02d}" if config.display.show_seconds else ""
         time_str = f"{hour_12:02d}:{now.minute:02d}{sec_part}"
-        ampm = "AM" if now.hour < 12 else "PM"
+        ampm = "am" if now.hour < 12 else "pm"
 
-    # Decide if big 5-row digits fit alongside the date; drop to compact if tight
     use_compact = compact
-    clock_lines = render_big_clock(time_str, compact=use_compact, ascii_only=ascii_only)
+    clock_lines = render_big_clock(time_str, compact=use_compact, ascii_only=ascii_only, style=clock_style)
     clock_w = max(len(line) for line in clock_lines) + (3 if ampm else 0)
     if not use_compact and (clock_w + 22 > width):
         use_compact = True
-        clock_lines = render_big_clock(time_str, compact=True, ascii_only=ascii_only)
+        clock_lines = render_big_clock(time_str, compact=True, ascii_only=ascii_only, style=clock_style)
         clock_w = max(len(line) for line in clock_lines) + (3 if ampm else 0)
 
-    # Vertical centering if compact clock is inside 5-row header
     clock_y = y0 + max(0, (height - len(clock_lines)) // 2)
     for idx, line in enumerate(clock_lines):
         canvas.put(clock_y + idx, x0, line[:width], "clock")
     if ampm and (clock_w <= width):
         ampm_x = x0 + max(len(line) for line in clock_lines) + 1
-        canvas.put(clock_y + len(clock_lines) - 1, ampm_x, ampm, "accent")
+        canvas.put(clock_y + len(clock_lines) - 1, ampm_x, ampm.upper(), "dim")
 
     # Date & Up Next column to the right of the clock
     info_x = x0 + clock_w + 3
@@ -555,29 +569,32 @@ def _render_header_clock_and_date(
     if info_w < 14:
         return
 
-    date_str = _safe_strftime(now, config.display.date_format).upper()
+    date_str = _safe_strftime(now, config.display.date_format)
     if len(date_str) > info_w:
-        date_str = _safe_strftime(now, "%a, %b %-d, %Y").upper()
+        date_str = _safe_strftime(now, "%a, %b %-d, %Y")
     canvas.put(y0, info_x, _truncate_ascii_safe(date_str, info_w, ascii_only), "bold")
 
     if height >= 4:
-        canvas.put(y0 + 1, info_x, box.h * min(info_w, max(len(date_str), 24)), "border")
         next_y = y0 + 2
     else:
         next_y = y0 + 1
 
-    # Up Next event banner
+    # Up Next event banner (gentle accent marker instead of glaring inverted brick)
     if calendar and calendar.events:
         up_next = _find_up_next(calendar.events, now)
         if up_next is not None:
             tag, ev = up_next
             if tag == "NOW":
                 end_str = _format_time_short(ev.end, config.display.clock_24h)
-                canvas.put(next_y, info_x, " NOW ", "now_badge")
-                detail = f" {ev.summary} (until {end_str})"
-                canvas.put(next_y, info_x + 5, _truncate_ascii_safe(detail, info_w - 5, ascii_only), "bold")
+                badge = f"{box.now_mark} NOW"
+                canvas.put(next_y, info_x, badge, "now_badge")
+                detail = f"  {ev.summary}"
+                canvas.put(next_y, info_x + len(badge), _truncate_ascii_safe(detail, info_w - len(badge), ascii_only), "bold")
+                if height >= 5 and next_y + 1 < y0 + height:
+                    sub = f"  Until {end_str}" + (f" · {ev.location}" if ev.location else "")
+                    canvas.put(next_y + 1, info_x, _truncate_ascii_safe(sub, info_w, ascii_only), "dim")
             elif tag == "TODAY":
-                canvas.put(next_y, info_x, "TODAY:", "accent")
+                canvas.put(next_y, info_x, "Today", "accent")
                 canvas.put(
                     next_y,
                     info_x + 7,
@@ -587,11 +604,13 @@ def _render_header_clock_and_date(
             else:
                 cd = _format_countdown(ev.start - now)
                 t_str = _format_time_short(ev.start, config.display.clock_24h)
-                canvas.put(next_y, info_x, "NEXT:", "accent")
-                detail = f" {ev.summary} ({cd})"
-                canvas.put(next_y, info_x + 5, _truncate_ascii_safe(detail, info_w - 5, ascii_only), "normal")
+                label = f"{box.now_mark} Next"
+                canvas.put(next_y, info_x, label, "accent")
+                detail = f"  {ev.summary} ({cd})"
+                canvas.put(next_y, info_x + len(label), _truncate_ascii_safe(detail, info_w - len(label), ascii_only), "normal")
                 if height >= 5 and next_y + 1 < y0 + height:
-                    sub = f"      Starts {t_str}" + (f" @ {ev.location}" if ev.location else "")
+                    sep = " - " if ascii_only else " · "
+                    sub = f"  {t_str}" + (f"{sep}{ev.location}" if ev.location else "")
                     canvas.put(next_y + 1, info_x, _truncate_ascii_safe(sub, info_w, ascii_only), "dim")
     elif height >= 4:
         canvas.put(next_y, info_x, _truncate_ascii_safe("No upcoming events", info_w, ascii_only), "dim")
@@ -623,7 +642,7 @@ def _render_header_weather(
     temp_str = f"{round(cur.temperature)}{deg_str}"
 
     # Row 0: Location on left, current temp on right
-    loc_label = weather.location_name.upper()
+    loc_label = weather.location_name
     loc_max = max(4, width - len(temp_str) - 1)
     canvas.put(y0, x0, _truncate_ascii_safe(loc_label, loc_max, ascii_only), "title")
     canvas.put(y0, x0 + width - len(temp_str), temp_str, "temp")
@@ -643,7 +662,7 @@ def _render_header_weather(
         if weather.daily:
             d0 = weather.daily[0]
             ds = box.deg if not ascii_only else ""
-            hi_lo = f"H:{round(d0.temp_max)}{ds} L:{round(d0.temp_min)}{ds}"
+            hi_lo = f"H {round(d0.temp_max)}{ds}  L {round(d0.temp_min)}{ds}"
         wind = f"Wind {round(cur.wind_speed)} {cur.wind_unit}"
         if hi_lo and len(hi_lo) + len(wind) + 2 <= width:
             canvas.put(y0 + 2, x0, hi_lo, "normal")
@@ -656,7 +675,7 @@ def _render_header_weather(
         hum = f"Humidity {cur.humidity}%"
         sun = ""
         if weather.daily and weather.daily[0].sunrise and weather.daily[0].sunset:
-            sun = f"Sun {weather.daily[0].sunrise}-{weather.daily[0].sunset}"
+            sun = f"Sun {weather.daily[0].sunrise}–{weather.daily[0].sunset}" if not ascii_only else f"Sun {weather.daily[0].sunrise}-{weather.daily[0].sunset}"
         if sun and len(hum) + len(sun) + 2 <= width:
             canvas.put(y0 + 3, x0, hum, "dim")
             canvas.put(y0 + 3, x0 + width - len(sun), sun, "dim")
@@ -672,7 +691,7 @@ def _render_header_weather(
             canvas.put(
                 y0 + 4,
                 x0,
-                _truncate_ascii_safe(f"Today precip chance: {rain_pct}%", width, ascii_only),
+                _truncate_ascii_safe(f"Precip chance today: {rain_pct}%", width, ascii_only),
                 "dim",
             )
 
@@ -696,15 +715,16 @@ def _render_calendar_pane(
     header = "UPCOMING CALENDAR"
     canvas.put(y0, x0, header, "title")
 
-    # Draw color-coded calendar legend chips on the right of the pane header
+    # Clean dot-prefixed calendar legend on the right (no heavy square brackets)
     if calendar and calendar.feed_names:
         cur_right = x0 + width
         for name, color in reversed(calendar.feed_names):
-            chip = f"[{name}]"
-            if cur_right - len(chip) - 1 > x0 + len(header) + 2:
-                cur_right -= len(chip)
-                canvas.put(y0, cur_right, chip, f"cal_{color}")
-                cur_right -= 1
+            chip_len = len(name) + 2  # "• Name"
+            if cur_right - chip_len - 2 > x0 + len(header) + 2:
+                cur_right -= chip_len
+                canvas.put(y0, cur_right, box.bullet, f"cal_{color}")
+                canvas.put(y0, cur_right + 2, name, "dim")
+                cur_right -= 2
 
     content_y = y0 + 2
     avail_rows = height - 2
@@ -742,8 +762,6 @@ def _render_calendar_pane(
         )
         return
 
-    # Flatten into virtual display lines so scrolling works cleanly
-    # Each entry: (kind, payload)
     rows: list[tuple[str, object]] = []
     today = now.date()
     for group_idx, (day_date, day_events) in enumerate(grouped):
@@ -774,8 +792,8 @@ def _render_calendar_pane(
         is_now = (not ev.all_day) and (ev.start <= now < ev.end)
         cal_style = f"cal_{ev.color}"
 
-        # Bullet
-        canvas.put(ry, x0 + 1, box.bullet, cal_style)
+        # Marker: subtle chevron for active event, soft dot otherwise
+        canvas.put(ry, x0 + 1, box.now_mark if is_now else box.bullet, "now_badge" if is_now else cal_style)
 
         # Time column
         if ev.all_day:
@@ -786,24 +804,21 @@ def _render_calendar_pane(
             e_t = _format_time_short(ev.end, config.display.clock_24h)
             sep = "-" if ascii_only else "–"
             time_label = f"{s_t}{sep}{e_t}".ljust(time_col_w)
-            time_style = "bold" if is_now else "normal"
+            time_style = "bold" if is_now else "dim"
 
         tx = x0 + 3
         canvas.put(ry, tx, time_label[: max(0, width - 3)], time_style)
 
-        # Optional right-aligned calendar tag if multiple feeds and wide enough
-        tag_str = f"[{ev.calendar_name}]" if (multi_feed and width >= 54) else ""
+        # Subtle bracket-free right-aligned calendar label
+        tag_str = ev.calendar_name if (multi_feed and width >= 54) else ""
         summary_x = tx + time_col_w + 1
-        summary_max = width - (summary_x - x0) - (len(tag_str) + 1 if tag_str else 0)
+        summary_max = width - (summary_x - x0) - (len(tag_str) + 2 if tag_str else 0)
 
         if summary_max > 3:
-            if is_now and summary_max > 10:
-                canvas.put(ry, summary_x, "NOW", "now_badge")
-                summary_x += 4
-                summary_max -= 4
             text = ev.summary
+            loc_sep = " - " if ascii_only else " · "
             if ev.location and summary_max - len(text) >= 12:
-                text = f"{text} @ {ev.location}"
+                text = f"{text}{loc_sep}{ev.location}"
             canvas.put(
                 ry,
                 summary_x,
@@ -814,9 +829,8 @@ def _render_calendar_pane(
         if tag_str:
             canvas.put(ry, x0 + width - len(tag_str), tag_str, cal_style)
 
-    # Scroll indicator if clipped
     if max_scroll > 0:
-        ind = f"({start_idx + 1}-{min(len(rows), start_idx + avail_rows)}/{len(rows)})"
+        ind = f"{start_idx + 1}–{min(len(rows), start_idx + avail_rows)}/{len(rows)}"
         if x0 + width - len(ind) > x0 + len(header) + 1:
             canvas.put(y0 + 1, x0 + width - len(ind), ind, "dim")
 
@@ -845,7 +859,7 @@ def _render_weather_pane(
 
     cur_y = y0 + 2
 
-    # 1. ASCII weather icon + current condition card (when we have vertical room)
+    # 1. Light ASCII weather icon + current condition summary
     if height >= 14 and width >= 26:
         icon_kind = wmo_icon_kind(weather.current.weather_code, weather.current.is_day)
         icon_lines = get_weather_icon(icon_kind)
@@ -873,15 +887,15 @@ def _render_weather_pane(
             canvas.put(
                 cur_y + 3,
                 info_x,
-                _truncate_ascii_safe(f"Humid {cur.humidity}%", info_w, ascii_only),
+                _truncate_ascii_safe(f"Humidity {cur.humidity}%", info_w, ascii_only),
                 "dim",
             )
         cur_y += 5
 
-    # 2. Multi-day forecast list
+    # 2. Multi-day forecast list with sleek thin precip bars
     ds = box.deg if not ascii_only else ""
-    show_bar = width >= 36
-    bar_w = 6 if width >= 40 else 5
+    show_bar = width >= 35
+    bar_w = 6 if width >= 39 else 5
 
     for idx, day_fc in enumerate(weather.daily):
         if cur_y >= y0 + height:
@@ -917,16 +931,14 @@ def _render_weather_pane(
             )
         cur_y += 1
 
-    # 3. Hourly strip at bottom of forecast pane if vertical space remains
+    # 3. Hourly strip at bottom of forecast pane
     remaining = (y0 + height) - cur_y
     if weather.hourly and remaining >= 4:
         cur_y += 1
         canvas.put(cur_y, x0, "NEXT HOURS", "title")
         cur_y += 1
-        # Pick evenly spaced slots (~every 3 hours) that fit horizontally
         slot_w = 7
         max_slots = max(1, min(6, width // slot_w))
-        # Prefer 3-hour steps if we have enough hourly entries
         step = 3 if len(weather.hourly) >= max_slots * 3 else 1
         slots = [weather.hourly[i] for i in range(0, len(weather.hourly), step)][:max_slots]
 
@@ -960,13 +972,13 @@ def _render_status_bar(
 ) -> None:
     ascii_only = config.display.ascii_only
     if ui_state.demo:
-        status_word = "DEMO"
+        status_word = "Demo"
         status_style = "accent"
     elif state.refreshing_weather or state.refreshing_calendar:
         status_word = "Syncing..."
         status_style = "accent"
     elif (state.weather and state.weather.stale) or (state.calendar and state.calendar.stale) or state.weather_error or state.calendar_error:
-        status_word = "Offline/Warn"
+        status_word = "Offline"
         status_style = "warn"
     else:
         status_word = "Online"
@@ -975,14 +987,15 @@ def _render_status_bar(
     wx_age = _format_age(state.weather.fetched_at if state.weather else None, now)
     cal_age = _format_age(state.calendar.fetched_at if state.calendar else None, now)
 
+    sep = " | " if ascii_only else " · "
     left_prefix = f"{box.bullet} {status_word}"
-    left_meta = f"  Wx: {wx_age}  Cal: {cal_age}"
+    left_meta = f"{sep}Wx {wx_age}{sep}Cal {cal_age}"
     if ui_state.dim_override or is_in_dim_window(now, config.display.dim_start_hour, config.display.dim_end_hour):
-        left_meta += "  [DIM]"
+        left_meta += f"{sep}Dim"
 
-    keys = "[r] Refresh  [t] Theme  [d] Dim  [?] Help"
+    keys = "r Refresh  t Theme  c Clock  d Dim  ? Help"
     if not config.display.kiosk_mode:
-        keys += "  [q] Quit"
+        keys += "  q Quit"
 
     show_keys = width >= len(keys) + len(left_prefix) + 4
     canvas.put(y, x0, left_prefix, status_style)
@@ -1005,6 +1018,8 @@ def _render_help_overlay(
         "",
         "  r          Refresh weather & calendars now",
         "  t          Cycle theme (default / amber / phosphor / mono)",
+        "  c          Cycle clock style (sleek / block / compact)",
+        "  b          Cycle border style (minimal / rounded / box)",
         "  d          Toggle night-dim mode",
         "  s          Toggle bottom status bar",
         "  Up/Down    Scroll calendar events (j / k)",
@@ -1013,7 +1028,7 @@ def _render_help_overlay(
         "  q          Quit" + (" (disabled in --kiosk)" if config.display.kiosk_mode else ""),
         "",
         f"  Config: {ui_state.config_path or 'built-in defaults'}",
-        f"  Theme:  {ui_state.theme}",
+        f"  Style : theme={ui_state.theme}, clock={ui_state.clock_style}, border={ui_state.border_style}",
     ]
     if state.weather_error:
         lines.append(f"  Wx err: {state.weather_error}")
@@ -1050,6 +1065,8 @@ class DashboardRunner:
         self._store = DashboardStore(config=config, tz=tz, demo=demo)
         self._ui_state = UIRuntimeState(
             theme=config.display.theme,
+            clock_style=config.display.clock_style,
+            border_style=config.display.border_style,
             show_status_bar=config.display.show_status_bar,
             demo=demo,
             config_path=config_path,
@@ -1123,6 +1140,12 @@ class DashboardRunner:
         elif key in (ord("t"), ord("T")):
             idx = VALID_THEMES.index(self._ui_state.theme) if self._ui_state.theme in VALID_THEMES else 0
             self._ui_state.theme = VALID_THEMES[(idx + 1) % len(VALID_THEMES)]
+        elif key in (ord("c"), ord("C")):
+            idx = VALID_CLOCK_STYLES.index(self._ui_state.clock_style) if self._ui_state.clock_style in VALID_CLOCK_STYLES else 0
+            self._ui_state.clock_style = VALID_CLOCK_STYLES[(idx + 1) % len(VALID_CLOCK_STYLES)]
+        elif key in (ord("b"), ord("B")):
+            idx = VALID_BORDER_STYLES.index(self._ui_state.border_style) if self._ui_state.border_style in VALID_BORDER_STYLES else 0
+            self._ui_state.border_style = VALID_BORDER_STYLES[(idx + 1) % len(VALID_BORDER_STYLES)]
         elif key in (ord("d"), ord("D")):
             if self._ui_state.dim_override is None:
                 self._ui_state.dim_override = True

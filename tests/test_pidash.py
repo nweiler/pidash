@@ -249,7 +249,28 @@ def test_render_dashboard_across_terminal_sizes(cols: int, rows: int) -> None:
     if cols >= 80 and rows >= 24:
         assert "UPCOMING CALENDAR" in rendered
         assert "FORECAST" in rendered
-        assert "SEATTLE, WA" in rendered
+        assert "Seattle, WA" in rendered
+
+
+@pytest.mark.parametrize("clock_style", ["sleek", "block", "compact"])
+@pytest.mark.parametrize("border_style", ["minimal", "rounded", "box"])
+def test_render_clock_and_border_styles(clock_style: str, border_style: str) -> None:
+    cfg = AppConfig()
+    now = datetime(2026, 12, 26, 14, 30, tzinfo=TZ_LA)
+    state = DashboardState(
+        weather=make_demo_weather(TZ_LA),
+        calendar=make_demo_calendar(TZ_LA),
+        weather_error=None,
+        calendar_error=None,
+        refreshing_weather=False,
+        refreshing_calendar=False,
+    )
+    canvas = TextBufferCanvas(height=33, width=120)
+    ui_state = UIRuntimeState(demo=True, clock_style=clock_style, border_style=border_style)
+    render_dashboard(canvas, state, cfg, now, ui_state)
+    rendered = canvas.to_string()
+    assert len(rendered.splitlines()) == 33
+    assert "UPCOMING CALENDAR" in rendered
 
 
 def test_cli_check_config_and_render_once(capsys: pytest.CaptureFixture[str]) -> None:
@@ -293,8 +314,8 @@ def test_live_curses_pty_under_term_linux() -> None:
                 if b"UPCOMING CALENDAR" in collected:
                     break
         assert b"UPCOMING CALENDAR" in collected
-        # Cycle theme ('t'), toggle dim ('d'), open help ('?'), then quit ('q')
-        os.write(master_fd, b"td?q")
+        # Cycle theme ('t'), clock ('c'), border ('b'), toggle dim ('d'), open help ('?'), then quit ('q')
+        os.write(master_fd, b"tcbd?q")
         rc = proc.wait(timeout=4.0)
         assert rc == 0
     finally:
