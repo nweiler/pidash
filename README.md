@@ -2,6 +2,8 @@
 
 A lightweight, zero-dependency Python `curses` wall dashboard designed as a self-hosted **DAKboard replacement** for **Raspberry Pi OS Lite** running in **`multi-user.target`** (formerly SysVinit `/etc/inittab` runlevel 3 — pure text console on `tty1`, no X11/Wayland or Chromium browser needed).
 
+![pidash default dark theme on tty1 (120×33)](docs/screenshots/dashboard-default.png)
+
 ## Features
 
 - **Big Crisp Clock & Date**: 5-row TTY-safe block clock (with automatic 3-row compact fallback for smaller screens), 12h/24h toggle, and live **"Up Next" / "NOW"** countdown banner.
@@ -12,6 +14,20 @@ A lightweight, zero-dependency Python `curses` wall dashboard designed as a self
   - **Non-blocking background refreshes** + atomic disk cache so offline boots or Wi-Fi drops keep displaying the last known data instead of crashing.
   - **4 built-in themes** (`default`, `amber`, `phosphor`, `mono`) + automatic or manual **Night Dim mode**.
   - **Kiosk mode** (`--kiosk`) + ready-to-use `systemd` unit for `tty1` under `multi-user.target`.
+
+## Themes & Night-Dim Gallery
+
+Cycle themes live with `t` or configure `theme = "..."` in `config.toml`:
+
+| Retro Amber (`--theme amber`, 24h) | Classic Green Phosphor (`--theme phosphor`, metric) |
+| :---: | :---: |
+| ![pidash amber theme](docs/screenshots/theme-amber.png) | ![pidash phosphor theme](docs/screenshots/theme-phosphor.png) |
+
+### Scheduled Night-Dim Mode
+
+Toggle manually with `d` or schedule `dim_start_hour` / `dim_end_hour` in `config.toml` so a bedroom or hallway Pi display stays gentle on the eyes overnight:
+
+![pidash night-dim mode with clear-night ASCII moon](docs/screenshots/night-dim.png)
 
 ## Quick Try (Demo Mode)
 
