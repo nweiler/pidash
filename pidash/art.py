@@ -1,4 +1,4 @@
-"""TTY-safe clock digits, ASCII weather icons, and box-drawing glyphs.
+"""TTY-safe clock digits, 3-row hero temperature, multi-color ASCII weather icons, and glyphs.
 
 Designed for Raspberry Pi OS Lite bare Linux virtual consoles (tty1) and
 modern terminals, supporting sleek thin-line rounded digits, classic solid
@@ -25,6 +25,10 @@ class BoxChars:
     cross: str
     bullet: str
     now_mark: str
+    rail_bold: str
+    rail_thin: str
+    allday_mark: str
+    past_mark: str
     bar_full: str
     bar_empty: str
     block: str
@@ -45,6 +49,10 @@ ROUNDED_BOX = BoxChars(
     cross="┼",
     bullet="•",
     now_mark="▸",
+    rail_bold="┃",
+    rail_thin="│",
+    allday_mark="◆",
+    past_mark="○",
     bar_full="━",
     bar_empty="─",
     block="█",
@@ -65,6 +73,10 @@ SHARP_BOX = BoxChars(
     cross="┼",
     bullet="•",
     now_mark=">",
+    rail_bold="┃",
+    rail_thin="│",
+    allday_mark="◆",
+    past_mark="○",
     bar_full="━",
     bar_empty="─",
     block="█",
@@ -85,6 +97,10 @@ ASCII_BOX = BoxChars(
     cross="+",
     bullet="*",
     now_mark=">",
+    rail_bold="|",
+    rail_thin="|",
+    allday_mark="+",
+    past_mark="o",
     bar_full="=",
     bar_empty="-",
     block="#",
@@ -100,7 +116,7 @@ def get_box_chars(ascii_only: bool, border_style: str = "minimal") -> BoxChars:
     return ROUNDED_BOX
 
 
-# Sleek 5-row x 5-col thin rounded-line digits — airy and easy on the eyes
+# Sleek 5-row x 5-col thin rounded-line digits — baseline-aligned & easy on the eyes
 _DIGITS_5_SLEEK: dict[str, tuple[str, ...]] = {
     "0": (
         "╭───╮",
@@ -191,7 +207,7 @@ _DIGITS_5_SLEEK: dict[str, tuple[str, ...]] = {
 # Pure-ASCII sleek 5-row digits (used when ascii_only=True and clock_style='sleek')
 _DIGITS_5_SLEEK_ASCII: dict[str, tuple[str, ...]] = {
     "0": (".---.", "|   |", "|   |", "|   |", "'---'"),
-    "1": ("  /| ", "   | ", "   | ", "   | ", " --+-"),
+    "1": (" --. ", "   | ", "   | ", "   | ", " --+-"),
     "2": (".---.", "    |", ".---'", "|    ", "'----"),
     "3": (".---.", "    |", " ---|", "    |", "'---'"),
     "4": ("|   |", "|   |", "'---|", "    |", "    |"),
@@ -220,25 +236,27 @@ _DIGITS_5_BLOCK: dict[str, tuple[str, ...]] = {
     " ": ("   ", "   ", "   ", "   ", "   "),
 }
 
-# Compact 3-row rounded-line digits for smaller screens (< 23 rows or narrow width)
+# Compact 3-row baseline-aligned rounded digits (shared by compact clock & 3-row hero temp)
 _DIGITS_3_LINE: dict[str, tuple[str, ...]] = {
     "0": ("╭─╮", "│ │", "╰─╯"),
-    "1": (" ╱│", "  │", " ─┴"),
+    "1": (" ─╮", "  │", " ─┴"),
     "2": ("──╮", "╭─╯", "╰──"),
     "3": ("──╮", " ─┤", "──╯"),
-    "4": ("│ │", "╰─┤", "  │"),
+    "4": ("╷ ╷", "╰─┤", "  ╵"),
     "5": ("╭──", "╰─╮", "──╯"),
     "6": ("╭──", "├─╮", "╰─╯"),
-    "7": ("──╮", " ╱ ", " │ "),
+    "7": ("──╮", " ╱ ", " ╵ "),
     "8": ("╭─╮", "├─┤", "╰─╯"),
     "9": ("╭─╮", "╰─┤", "──╯"),
+    "-": ("   ", "───", "   "),
     ":": (" ", "•", "•"),
+    "°": ("°", " ", " "),
     " ": (" ", " ", " "),
 }
 
 _DIGITS_3_ASCII: dict[str, tuple[str, ...]] = {
     "0": (".-.", "| |", "'-'"),
-    "1": (" /|", "  |", " -+"),
+    "1": (" -.", "  |", " -+"),
     "2": ("--.", ".-'", "'--"),
     "3": ("--.", " -|", "--'"),
     "4": ("| |", "'-|", "  |"),
@@ -247,7 +265,9 @@ _DIGITS_3_ASCII: dict[str, tuple[str, ...]] = {
     "7": ("--.", " / ", " | "),
     "8": (".-.", "+-+", "'-'"),
     "9": (".-.", "'-|", "--'"),
+    "-": ("   ", "---", "   "),
     ":": (" ", ":", ":"),
+    "°": ("o", " ", " "),
     " ": (" ", " ", " "),
 }
 
@@ -270,73 +290,90 @@ def render_big_clock(
             for r in range(5)
         ]
 
-    # Default: sleek thin-line rounded digits
     glyphs = _DIGITS_5_SLEEK_ASCII if ascii_only else _DIGITS_5_SLEEK
     return [" ".join(glyphs.get(ch, glyphs[" "])[r] for ch in text) for r in range(5)]
 
 
-# 4-row x 11-col light pure-ASCII weather icons (100% safe on bare Linux TTY)
-WEATHER_ICONS: dict[str, tuple[str, str, str, str]] = {
+def render_medium_temp(temp_int: int, ascii_only: bool = False) -> list[str]:
+    """Render an integer temperature like 52 or -4 into a crisp 3-row hero string with degree mark."""
+    glyphs = _DIGITS_3_ASCII if ascii_only else _DIGITS_3_LINE
+    digits = str(temp_int)
+    deg_glyph = glyphs["°"]
+    rows: list[str] = []
+    for r in range(3):
+        body = " ".join(glyphs.get(ch, glyphs[" "])[r] for ch in digits)
+        rows.append(body + deg_glyph[r])
+    return rows
+
+
+# 4-row x 11-col multi-color pure-ASCII weather icons: list of rows, each row is [(text, style), ...]
+COLORED_WEATHER_ICONS: dict[str, tuple[tuple[tuple[str, str], ...], ...]] = {
     "clear": (
-        r"   \  |  / ",
-        r"  -- ( ) --",
-        r"   /  |  \ ",
-        r"           ",
+        ((r"   \  |  / ", "sun"),),
+        ((r"  -- ( ) --", "sun"),),
+        ((r"   /  |  \ ", "sun"),),
+        ((r"           ", "sun"),),
     ),
     "clear_night": (
-        r"    _.._   ",
-        r"  .'  .'  *",
-        r"  '.  '.   ",
-        r"    `--` * ",
+        ((r"    _.._   ", "sun"),),
+        ((r"  .'  .'  ", "sun"), ("*", "bold")),
+        ((r"  '.  '.   ", "sun"),),
+        ((r"    `--` ", "sun"), ("* ", "bold")),
     ),
     "partly_cloudy": (
-        r"  \  /     ",
-        r" _ () .-.  ",
-        r"  / .(   ).",
-        r"   (__.__) ",
+        ((r"  \  /     ", "sun"),),
+        ((r" _ () ", "sun"), (r".-.  ", "cloud")),
+        ((r"  / ", "sun"), (r".(   ).", "cloud")),
+        ((r"   (__.__) ", "cloud"),),
     ),
     "cloudy": (
-        r"     .--.  ",
-        r"  .-(    ).",
-        r" (___.___.)",
-        r"           ",
+        ((r"     .--.  ", "cloud"),),
+        ((r"  .-(    ).", "cloud"),),
+        ((r" (___.___.)", "cloud"),),
+        ((r"           ", "cloud"),),
     ),
     "fog": (
-        r"  _ - _ - _",
-        r"   - _ - _ ",
-        r"  _ - _ - _",
-        r"   - _ - _ ",
+        ((r"  _ - _ - _", "dim"),),
+        ((r"   - _ - _ ", "cloud"),),
+        ((r"  _ - _ - _", "dim"),),
+        ((r"   - _ - _ ", "cloud"),),
     ),
     "drizzle": (
-        r"    .--.   ",
-        r" .-(    ). ",
-        r"(___.___.) ",
-        r"  '  '  '  ",
+        ((r"    .--.   ", "cloud"),),
+        ((r" .-(    ). ", "cloud"),),
+        ((r"(___.___.) ", "cloud"),),
+        ((r"  '  '  '  ", "rain"),),
     ),
     "rain": (
-        r"    .--.   ",
-        r" .-(    ). ",
-        r"(___.___.) ",
-        r" / / / / / ",
+        ((r"    .--.   ", "cloud"),),
+        ((r" .-(    ). ", "cloud"),),
+        ((r"(___.___.) ", "cloud"),),
+        ((r" / / / / / ", "rain"),),
     ),
     "snow": (
-        r"    .--.   ",
-        r" .-(    ). ",
-        r"(___.___.) ",
-        r"  *  *  *  ",
+        ((r"    .--.   ", "cloud"),),
+        ((r" .-(    ). ", "cloud"),),
+        ((r"(___.___.) ", "cloud"),),
+        ((r"  *  *  *  ", "bold"),),
     ),
     "storm": (
-        r"    .--.   ",
-        r" .-(    ). ",
-        r"(___.___.) ",
-        r"  / _/_ /  ",
+        ((r"    .--.   ", "cloud"),),
+        ((r" .-(    ). ", "cloud"),),
+        ((r"(___.___.) ", "cloud"),),
+        ((r"  / ", "rain"), (r"_/_", "sun"), (r" /  ", "rain")),
     ),
 }
 
 
+def get_colored_weather_icon(kind: str) -> tuple[tuple[tuple[str, str], ...], ...]:
+    """Return a 4-line multi-color pure-ASCII weather icon as (text, style) segments."""
+    return COLORED_WEATHER_ICONS.get(kind, COLORED_WEATHER_ICONS["cloudy"])
+
+
 def get_weather_icon(kind: str) -> tuple[str, str, str, str]:
-    """Return a 4-line pure-ASCII weather icon for the given condition kind."""
-    return WEATHER_ICONS.get(kind, WEATHER_ICONS["cloudy"])
+    """Return plain-text 4-line ASCII weather icon (backwards-compatible helper)."""
+    rows = get_colored_weather_icon(kind)
+    return tuple("".join(seg for seg, _ in row) for row in rows)  # type: ignore[return-value]
 
 
 def format_precip_bar(percent: int, width: int, box: BoxChars) -> str:

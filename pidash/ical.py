@@ -691,9 +691,67 @@ def make_demo_calendar(tz: tzinfo) -> CalendarSnapshot:
     def dt_at(day_offset: int, hour: int, minute: int = 0) -> datetime:
         return datetime.combine(today + timedelta(days=day_offset), time(hour, minute), tzinfo=tz)
 
-    # Include an active or imminent event relative to current hour so 'Up Next' shines
-    next_hr = min(22, max(8, now.hour + 1))
-    later_hr = min(23, next_hr + 2)
+    # Include a past event, an active NOW event, and an upcoming event today
+    now_start = (now - timedelta(minutes=35)).replace(second=0, microsecond=0)
+    if now_start.date() != today:
+        now_start = datetime.combine(today, time(0, 0), tzinfo=tz)
+    now_end = min(
+        now_start + timedelta(minutes=90),
+        datetime.combine(today, time(23, 45), tzinfo=tz),
+    )
+    past_start = max(
+        datetime.combine(today, time(0, 0), tzinfo=tz),
+        now_start - timedelta(minutes=90),
+    )
+    past_end = past_start + timedelta(minutes=45)
+    later_start = min(
+        now_end + timedelta(hours=2),
+        datetime.combine(today, time(22, 30), tzinfo=tz),
+    )
+    later_end = min(
+        later_start + timedelta(minutes=90),
+        datetime.combine(today, time(23, 59), tzinfo=tz),
+    )
+
+    today_timed: list[CalendarEvent] = []
+    if past_end <= now_start:
+        today_timed.append(
+            CalendarEvent(
+                uid="demo-today-past",
+                summary="Coffee & Planning",
+                start=past_start,
+                end=past_end,
+                all_day=False,
+                calendar_name="Personal",
+                color="cyan",
+                location="Kitchen",
+            )
+        )
+    today_timed.append(
+        CalendarEvent(
+            uid="demo-today-now",
+            summary="Farmers Market",
+            start=now_start,
+            end=now_end,
+            all_day=False,
+            calendar_name="Personal",
+            color="cyan",
+            location="Ballard Ave",
+        )
+    )
+    if later_start > now_end:
+        today_timed.append(
+            CalendarEvent(
+                uid="demo-today-later",
+                summary="Family Dinner",
+                start=later_start,
+                end=later_end,
+                all_day=False,
+                calendar_name="Family",
+                color="green",
+                location="Mom's House",
+            )
+        )
 
     events = (
         CalendarEvent(
@@ -705,26 +763,7 @@ def make_demo_calendar(tz: tzinfo) -> CalendarSnapshot:
             calendar_name="Family",
             color="green",
         ),
-        CalendarEvent(
-            uid="demo-today-1",
-            summary="Coffee & Weekly Planning",
-            start=dt_at(0, next_hr, 0),
-            end=dt_at(0, next_hr, 45),
-            all_day=False,
-            calendar_name="Personal",
-            color="cyan",
-            location="Kitchen",
-        ),
-        CalendarEvent(
-            uid="demo-today-2",
-            summary="Family Dinner",
-            start=dt_at(0, later_hr, 0),
-            end=dt_at(0, min(23, later_hr + 1), 30),
-            all_day=False,
-            calendar_name="Family",
-            color="green",
-            location="Mom's House",
-        ),
+        *today_timed,
         CalendarEvent(
             uid="demo-tom-1",
             summary="Farmers Market",

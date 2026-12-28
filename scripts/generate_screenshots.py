@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import sys
 from datetime import datetime, time, timedelta
 from pathlib import Path
@@ -78,19 +77,29 @@ def _palette(theme: str, dimmed: bool) -> tuple[tuple[int, int, int], dict[str, 
         bright = scale((248, 192, 86), dim_mul)
         mid = scale((214, 158, 62), dim_mul)
         muted = scale((130, 96, 38), dim_mul)
+        past = scale((88, 66, 30), dim_mul)
         border = scale((78, 58, 26), dim_mul)
+        day_rule = scale((62, 46, 22), dim_mul)
         soft_white = scale((250, 224, 174), dim_mul)
         red = scale((245, 114, 98), dim_mul)
         styles = {
             "normal": (mid, None, False),
             "bold": (bright, None, bold_ok),
             "dim": (muted, None, False),
+            "past": (past, None, False),
             "border": (border, None, False),
+            "day_rule": (day_rule, None, False),
             "accent": (bright, None, bold_ok),
             "title": (bright, None, bold_ok),
-            "clock": (bright, None, bold_ok),
+            "clock": (bright, None, False),
+            "hero_temp": (bright, None, False),
             "temp": (bright, None, bold_ok),
+            "sun": (bright, None, False),
+            "cloud": (soft_white, None, False),
+            "rain": (mid, None, False),
             "now_badge": (bright, None, bold_ok),
+            "now_rail": (bright, None, False),
+            "today_rail": (border, None, False),
             "warn": (red, None, bold_ok),
             "error": (red, None, True),
             "status": (muted, None, False),
@@ -101,6 +110,13 @@ def _palette(theme: str, dimmed: bool) -> tuple[tuple[int, int, int], dict[str, 
             "cal_blue": (mid, None, False),
             "cal_red": (red, None, False),
             "cal_white": (soft_white, None, False),
+            "allday_cyan": (mid, None, False),
+            "allday_green": (muted, None, False),
+            "allday_yellow": (mid, None, False),
+            "allday_magenta": (scale(soft_white, 0.78), None, False),
+            "allday_blue": (muted, None, False),
+            "allday_red": (red, None, False),
+            "allday_white": (muted, None, False),
         }
         return bg, styles
 
@@ -108,7 +124,9 @@ def _palette(theme: str, dimmed: bool) -> tuple[tuple[int, int, int], dict[str, 
         bright = scale((98, 232, 146), dim_mul)
         mid = scale((68, 196, 114), dim_mul)
         muted = scale((44, 122, 74), dim_mul)
+        past = scale((34, 86, 54), dim_mul)
         border = scale((30, 74, 48), dim_mul)
+        day_rule = scale((26, 62, 42), dim_mul)
         yellow = scale((206, 226, 108), dim_mul)
         soft_white = scale((188, 240, 206), dim_mul)
         red = scale((245, 114, 98), dim_mul)
@@ -116,12 +134,20 @@ def _palette(theme: str, dimmed: bool) -> tuple[tuple[int, int, int], dict[str, 
             "normal": (mid, None, False),
             "bold": (bright, None, bold_ok),
             "dim": (muted, None, False),
+            "past": (past, None, False),
             "border": (border, None, False),
+            "day_rule": (day_rule, None, False),
             "accent": (bright, None, bold_ok),
             "title": (bright, None, bold_ok),
-            "clock": (bright, None, bold_ok),
+            "clock": (bright, None, False),
+            "hero_temp": (bright, None, False),
             "temp": (bright, None, bold_ok),
+            "sun": (yellow, None, False),
+            "cloud": (soft_white, None, False),
+            "rain": (bright, None, False),
             "now_badge": (bright, None, bold_ok),
+            "now_rail": (bright, None, False),
+            "today_rail": (border, None, False),
             "warn": (yellow, None, bold_ok),
             "error": (red, None, True),
             "status": (muted, None, False),
@@ -132,32 +158,51 @@ def _palette(theme: str, dimmed: bool) -> tuple[tuple[int, int, int], dict[str, 
             "cal_blue": (mid, None, False),
             "cal_red": (red, None, False),
             "cal_white": (soft_white, None, False),
+            "allday_cyan": (mid, None, False),
+            "allday_green": (muted, None, False),
+            "allday_yellow": (scale(yellow, 0.78), None, False),
+            "allday_magenta": (scale(soft_white, 0.75), None, False),
+            "allday_blue": (muted, None, False),
+            "allday_red": (red, None, False),
+            "allday_white": (muted, None, False),
         }
         return bg, styles
 
     # Calm, low-glare modern dark palette
-    white = scale((230, 236, 245), dim_mul)
+    white = scale((232, 238, 248), dim_mul)
     norm = scale((198, 208, 222), dim_mul)
     muted = scale((118, 130, 150), dim_mul)
+    past = scale((74, 84, 102), dim_mul)
     border = scale((46, 56, 72), dim_mul)
+    day_rule = scale((38, 48, 64), dim_mul)
     clock_fg = scale((222, 232, 246), dim_mul)
     cyan = scale((102, 208, 235), dim_mul)
     green = scale((112, 214, 150), dim_mul)
-    yellow = scale((242, 202, 106), dim_mul)
+    yellow = scale((244, 204, 104), dim_mul)
     magenta = scale((204, 148, 238), dim_mul)
     blue = scale((120, 168, 244), dim_mul)
     red = scale((244, 118, 118), dim_mul)
+    cloud = scale((188, 206, 226), dim_mul)
+    today_rail = scale((58, 76, 98), dim_mul)
 
     styles = {
         "normal": (norm, None, False),
         "bold": (white, None, bold_ok),
         "dim": (muted, None, False),
+        "past": (past, None, False),
         "border": (border, None, False),
+        "day_rule": (day_rule, None, False),
         "accent": (cyan, None, bold_ok),
         "title": (cyan, None, bold_ok),
         "clock": (clock_fg, None, False),
+        "hero_temp": (yellow, None, False),
         "temp": (yellow, None, bold_ok),
+        "sun": (yellow, None, False),
+        "cloud": (cloud, None, False),
+        "rain": (cyan, None, False),
         "now_badge": (cyan, None, bold_ok),
+        "now_rail": (cyan, None, False),
+        "today_rail": (today_rail, None, False),
         "warn": (yellow, None, bold_ok),
         "error": (red, None, True),
         "status": (muted, None, False),
@@ -168,6 +213,13 @@ def _palette(theme: str, dimmed: bool) -> tuple[tuple[int, int, int], dict[str, 
         "cal_blue": (blue, None, False),
         "cal_red": (red, None, False),
         "cal_white": (white, None, False),
+        "allday_cyan": (scale(cyan, 0.82), None, False),
+        "allday_green": (scale(green, 0.82), None, False),
+        "allday_yellow": (scale(yellow, 0.82), None, False),
+        "allday_magenta": (scale(magenta, 0.82), None, False),
+        "allday_blue": (scale(blue, 0.82), None, False),
+        "allday_red": (scale(red, 0.82), None, False),
+        "allday_white": (muted, None, False),
     }
     return bg, styles
 
@@ -182,15 +234,17 @@ def _draw_vector_glyph(
     ch_h: int,
     fg: tuple[int, int, int],
 ) -> bool:
-    """Draw smooth, anti-aliased-feeling pixel-connected glyphs for lines, curves, and bars."""
+    """Draw smooth pixel-connected glyphs for clock curves, rails, hairlines, and bars."""
     cx = x0 + cw // 2
     cy = y0 + ch_h // 2
-    # Slightly thicker stroke for sleek clock digits, ultra-thin 1px hairline for dividers
-    is_clock = style == "clock"
-    lw = 3 if is_clock else (1 if style == "border" else 2)
+    is_hero = style in ("clock", "hero_temp")
+    lw = 3 if is_hero else (1 if style in ("border", "day_rule") else 2)
 
     if ch == "█":
         draw.rectangle([x0, y0, x0 + cw - 1, y0 + ch_h - 1], fill=fg)
+        return True
+    if ch == "┃":
+        draw.line([(cx, y0), (cx, y0 + ch_h)], fill=fg, width=4)
         return True
     if ch == "━":
         draw.line([(x0, cy), (x0 + cw, cy)], fill=fg, width=4)
@@ -211,7 +265,6 @@ def _draw_vector_glyph(
         draw.line([(x0, y0 + ch_h), (x0 + cw, y0)], fill=fg, width=lw)
         return True
 
-    # Smooth rounded corners (╭ ╮ ╰ ╯) using quadratic-like circular arcs
     rx = cw - (cx - x0)
     ry = ch_h // 2
     r = min(rx, ry)
@@ -244,7 +297,6 @@ def _draw_vector_glyph(
             draw.line([(cx, y0), (cx, cy - r)], fill=fg, width=lw)
         return True
 
-    # Sharp corners and junctions
     if ch == "┌":
         draw.line([(cx, cy), (x0 + cw, cy)], fill=fg, width=lw)
         draw.line([(cx, cy), (cx, y0 + ch_h)], fill=fg, width=lw)
@@ -291,7 +343,6 @@ def render_canvas_to_png(
     dimmed: bool,
     caption: str,
 ) -> None:
-    # Render at 2x supersampling then downsample with LANCZOS for silky-smooth curves & text!
     scale = 2
     font_size = 18 * scale
     font_reg = ImageFont.truetype(FONT_REGULAR, font_size)
@@ -315,7 +366,6 @@ def render_canvas_to_png(
     img = Image.new("RGB", (img_w, img_h), outer_bg)
     draw = ImageDraw.Draw(img)
 
-    # Outer sleek monitor card & subtle top TTY header bar
     draw.rounded_rectangle(
         [0, 0, img_w - 1, img_h - 1],
         radius=12 * scale,
@@ -353,7 +403,6 @@ def render_canvas_to_png(
             font = font_bold if is_bold else font_reg
             draw.text((x0, y0 + scale), ch, fill=fg, font=font)
 
-    # Downsample 2x -> 1x with LANCZOS for crisp anti-aliased rounded clock & borders
     final_img = img.resize((img_w // scale, img_h // scale), Image.Resampling.LANCZOS)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     final_img.save(out_path, format="PNG", optimize=True)
@@ -523,11 +572,11 @@ def _sample_weather(
     base_h = now.replace(minute=0, second=0, microsecond=0)
     hourly_spec = [
         (0, temp, code, 10 if code <= 3 else 70),
-        (3, temp - 2, 2, 15),
-        (6, temp - 5, 3, 30),
-        (9, temp - 8, 61, 65),
+        (3, temp + 2, 2, 15),
+        (6, temp - 3, 3, 30),
+        (9, temp - 7, 61, 65),
         (12, temp - 9, 61, 75),
-        (15, temp - 6, 80, 55),
+        (15, temp - 10, 80, 55),
     ]
     hourly = tuple(
         HourlyForecast(
@@ -551,10 +600,10 @@ def _sample_weather(
 
 def generate_all() -> None:
     specs = [
-        # 1. Hero default theme — minimal frameless chrome + sleek thin-line clock
+        # 1. Hero default theme — 11:42 AM shows past, active NOW progress rail, and upcoming countdown
         {
             "filename": "dashboard-default.png",
-            "now": datetime(2026, 12, 27, 9, 42, tzinfo=TZ),
+            "now": datetime(2026, 12, 27, 11, 42, tzinfo=TZ),
             "theme": "default",
             "clock_style": "sleek",
             "border_style": "minimal",
@@ -570,7 +619,7 @@ def generate_all() -> None:
             "is_day": True,
             "caption": "tty1  •  pidash (default theme · sleek clock · minimal chrome)  •  Raspberry Pi OS Lite  •  120×33",
         },
-        # 2. Retro Amber theme — 24h clock + rounded frame option
+        # 2. Retro Amber theme — 24h clock + rounded frame option + active evening event
         {
             "filename": "theme-amber.png",
             "now": datetime(2026, 12, 27, 19, 15, tzinfo=TZ),

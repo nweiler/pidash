@@ -273,6 +273,46 @@ def test_render_clock_and_border_styles(clock_style: str, border_style: str) -> 
     assert "UPCOMING CALENDAR" in rendered
 
 
+def test_structured_scan_hero_temp_icons_and_calendar_hierarchy() -> None:
+    from pidash.art import get_colored_weather_icon, render_medium_temp
+    from pidash.models import CalendarEvent, CalendarSnapshot
+
+    # Hero 3-row temperature handles positive, single-digit, negative, and ASCII
+    assert len(render_medium_temp(52)) == 3
+    assert len(render_medium_temp(-4, ascii_only=True)) == 3
+    assert len(render_medium_temp(103)) == 3
+
+    # Multi-color weather icons emit 4 rows of (text, style) segments
+    for kind in ("clear", "clear_night", "partly_cloudy", "rain", "storm", "snow"):
+        rows = get_colored_weather_icon(kind)
+        assert len(rows) == 4
+        assert all(isinstance(seg, tuple) and len(seg) == 2 for row in rows for seg in row)
+
+    # Render with past, active NOW, upcoming, and all-day events
+    now = datetime(2026, 12, 27, 11, 42, tzinfo=TZ_LA)
+    today = now.date()
+    cal = CalendarSnapshot(
+        fetched_at=now,
+        events=(
+            CalendarEvent("a1", "Winter Break", datetime(2026, 12, 27, 0, 0, tzinfo=TZ_LA), datetime(2026, 12, 28, 0, 0, tzinfo=TZ_LA), True, "Family", "green"),
+            CalendarEvent("p1", "Morning Coffee", datetime(2026, 12, 27, 9, 0, tzinfo=TZ_LA), datetime(2026, 12, 27, 10, 0, tzinfo=TZ_LA), False, "Personal", "cyan"),
+            CalendarEvent("n1", "Farmers Market", datetime(2026, 12, 27, 11, 0, tzinfo=TZ_LA), datetime(2026, 12, 27, 12, 30, tzinfo=TZ_LA), False, "Personal", "cyan", "Ballard Ave"),
+            CalendarEvent("u1", "Family Dinner", datetime(2026, 12, 27, 18, 30, tzinfo=TZ_LA), datetime(2026, 12, 27, 20, 30, tzinfo=TZ_LA), False, "Family", "green"),
+        ),
+        feed_names=(("Personal", "cyan"), ("Family", "green")),
+    )
+    state = DashboardState(make_demo_weather(TZ_LA), cal, None, None, False, False)
+    canvas = TextBufferCanvas(height=33, width=120)
+    render_dashboard(canvas, state, AppConfig(), now, UIRuntimeState(demo=True))
+    rendered = canvas.to_string()
+    assert "48m left" in rendered
+    assert "Until 12:30p" in rendered
+    assert "◆ Winter Break" in rendered
+    assert "in 6h 48m" in rendered
+    assert "CONDITIONS" in rendered
+    assert "5-DAY FORECAST" in rendered
+
+
 def test_cli_check_config_and_render_once(capsys: pytest.CaptureFixture[str]) -> None:
     rc = cli_main(["--check-config"])
     assert rc == 0
@@ -316,7 +356,15 @@ def test_live_curses_pty_under_term_linux() -> None:
         assert b"UPCOMING CALENDAR" in collected
         # Cycle theme ('t'), clock ('c'), border ('b'), toggle dim ('d'), open help ('?'), then quit ('q')
         os.write(master_fd, b"tcbd?q")
-        rc = proc.wait(timeout=4.0)
+        wait_deadline = time.monotonic() + 4.0
+        while proc.poll() is None and time.monotonic() < wait_deadline:
+            ready, _, _ = select.select([master_fd], [], [], 0.05)
+            if ready:
+                try:
+                    os.read(master_fd, 8192)
+                except OSError:
+                    break
+        rc = proc.wait(timeout=1.0)
         assert rc == 0
     finally:
         os.close(master_fd)

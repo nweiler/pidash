@@ -6,14 +6,13 @@ A lightweight, zero-dependency Python `curses` wall dashboard designed as a self
 
 ## Features
 
-- **Sleek Thin-Line Clock & Date**: Airy 5-row rounded-line clock (with optional `block` retro style and automatic 3-row `compact` fallback), 12h/24h toggle, and gentle **`▸ NOW` / `▸ Next`** countdown banner.
-- **Calm, Low-Glare Layout**: Frameless `minimal` floating hairlines by default (plus optional `rounded` and `box` frames), bracket-free calendar labels, and thin horizontal precipitation bars.
-- **Weather & Multi-Day Forecast**: Powered by [Open-Meteo](https://open-meteo.com/) — **free, no API key required**, with current conditions, Feels Like, High/Low, Wind, Humidity, Sunrise/Sunset, pure-ASCII weather icons (never shows broken emoji boxes on Linux `tty1`), hourly strip, and 5-day forecast with precipitation bars.
-- **Multi-Calendar iCal (`.ics`) Agenda**: Pure-Python RFC 5545 parser supporting Google Calendar, Apple iCloud (`webcal://`), Outlook/M365 (including Windows timezone names), and local `.ics` files — with color-coded feeds, multi-day all-day events, and full `RRULE` recurrence expansion (`DAILY`, `WEEKLY`, `MONTHLY`, `YEARLY`, `EXDATE`, `RECURRENCE-ID`).
+- **Sleek Thin-Line Clock & Live `NOW` Progress Rail**: Airy 5-row rounded-line clock (with optional `block` retro style and automatic 3-row `compact` fallback), 12h/24h toggle, and a rail-anchored `NOW` header block with a live elapsed progress bar and remaining-time readout.
+- **Hero Current Weather & Zero-Redundancy Forecast**: Multi-color pure-ASCII weather icon (warm sun, silver cloud, cool rain—never broken emoji boxes on Linux `tty1`) paired with a glanceable **3-row temperature hero** in the header, freeing the right column for a clean **5-Day Forecast → Next Hours → Conditions** flow powered by [Open-Meteo](https://open-meteo.com/) (free, no API key required).
+- **Structured Calendar Time Hierarchy**: Pure-Python RFC 5545 `.ics` parser (Google Calendar, Apple iCloud `webcal://`, Outlook/M365 with Windows timezones, local files, full `RRULE`/`EXDATE`/`RECURRENCE-ID`) with trailing day-header hairlines, flush `◆` all-day banners, a continuous `TODAY` vertical rail that automatically fades completed events, and an inline countdown on your next event today.
 - **Built for Unattended Pi Displays**:
   - **Zero third-party dependencies** — uses only Python 3.11+ standard library (`curses`, `tomllib`, `zoneinfo`, `urllib`).
   - **Non-blocking background refreshes** + atomic disk cache so offline boots or Wi-Fi drops keep displaying the last known data instead of crashing.
-  - **4 built-in themes** (`default`, `amber`, `phosphor`, `mono`) + automatic or manual **Night Dim mode**.
+  - **4 built-in themes** (`default`, `amber`, `phosphor`, `mono`), frameless `minimal` / `rounded` / `box` chrome, and scheduled or manual **Night Dim mode**.
   - **Kiosk mode** (`--kiosk`) + ready-to-use `systemd` unit for `tty1` under `multi-user.target`.
 
 ## Themes & Night-Dim Gallery
