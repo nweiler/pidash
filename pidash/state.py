@@ -104,10 +104,11 @@ class DashboardStore:
                 force = self._force_refresh
                 self._force_refresh = False
 
+            cal_enabled = self._config.calendar.enabled and self._config.display.layout != "bedroom"
             need_weather = self._config.weather.enabled and (
                 force or self._last_weather_mono == 0.0 or (now_mono - self._last_weather_mono) >= weather_interval
             )
-            need_cal = self._config.calendar.enabled and (
+            need_cal = cal_enabled and (
                 force or self._last_calendar_mono == 0.0 or (now_mono - self._last_calendar_mono) >= cal_interval
             )
 

@@ -168,6 +168,53 @@ def _palette(theme: str, dimmed: bool) -> tuple[tuple[int, int, int], dict[str, 
         }
         return bg, styles
 
+    if theme == "crimson":
+        # Deep warm crimson for bedroom night-vision / melatonin preservation
+        bright = scale((226, 78, 72), dim_mul)
+        mid = scale((184, 58, 54), dim_mul)
+        muted = scale((124, 42, 40), dim_mul)
+        past = scale((88, 30, 30), dim_mul)
+        border = scale((64, 24, 24), dim_mul)
+        day_rule = scale((54, 20, 20), dim_mul)
+        warm = scale((236, 114, 88), dim_mul)
+        styles = {
+            "normal": (mid, None, False),
+            "bold": (bright, None, bold_ok),
+            "dim": (muted, None, False),
+            "past": (past, None, False),
+            "border": (border, None, False),
+            "day_rule": (day_rule, None, False),
+            "accent": (bright, None, bold_ok),
+            "title": (bright, None, bold_ok),
+            "clock": (bright, None, False),
+            "hero_temp": (warm, None, False),
+            "temp": (warm, None, bold_ok),
+            "sun": (warm, None, False),
+            "cloud": (muted, None, False),
+            "rain": (mid, None, False),
+            "now_badge": (bright, None, bold_ok),
+            "now_rail": (bright, None, False),
+            "today_rail": (border, None, False),
+            "warn": (warm, None, bold_ok),
+            "error": (bright, None, True),
+            "status": (muted, None, False),
+            "cal_cyan": (bright, None, False),
+            "cal_green": (mid, None, False),
+            "cal_yellow": (warm, None, False),
+            "cal_magenta": (mid, None, False),
+            "cal_blue": (muted, None, False),
+            "cal_red": (bright, None, False),
+            "cal_white": (mid, None, False),
+            "allday_cyan": (muted, None, False),
+            "allday_green": (muted, None, False),
+            "allday_yellow": (muted, None, False),
+            "allday_magenta": (muted, None, False),
+            "allday_blue": (muted, None, False),
+            "allday_red": (mid, None, False),
+            "allday_white": (muted, None, False),
+        }
+        return bg, styles
+
     # Calm, low-glare modern dark palette
     white = scale((232, 238, 248), dim_mul)
     norm = scale((198, 208, 222), dim_mul)
@@ -377,9 +424,13 @@ def render_canvas_to_png(
     draw.rectangle([scale, titlebar_h - 12 * scale, img_w - 2 * scale, titlebar_h], fill=bar_bg)
     draw.line([(scale, titlebar_h), (img_w - 2 * scale, titlebar_h)], fill=frame_border, width=scale)
 
-    dot_color = (112, 214, 150) if theme != "amber" else (248, 192, 86)
+    dot_color = (112, 214, 150)
+    if theme == "amber":
+        dot_color = (248, 192, 86)
+    elif theme == "crimson":
+        dot_color = (210, 72, 66)
     if dimmed:
-        dot_color = (90, 104, 128)
+        dot_color = (90, 104, 128) if theme != "crimson" else (126, 44, 42)
     draw.ellipse([14 * scale, 10 * scale, 24 * scale, 20 * scale], fill=dot_color)
     draw.text((34 * scale, 8 * scale), caption, fill=(144, 156, 178), font=font_cap)
 
@@ -662,6 +713,7 @@ def generate_all() -> None:
             "filename": "night-dim.png",
             "now": datetime(2026, 12, 27, 23, 10, tzinfo=TZ),
             "theme": "default",
+            "layout": "dashboard",
             "clock_style": "sleek",
             "border_style": "minimal",
             "clock_24h": False,
@@ -676,17 +728,61 @@ def generate_all() -> None:
             "is_day": False,
             "caption": "tty1  •  pidash (scheduled night-dim 22:00–06:00)  •  120×33",
         },
+        # 5. Bedroom mode (default theme, serene morning — huge 9-row clock + huge weather, no calendar)
+        {
+            "filename": "bedroom-default.png",
+            "now": datetime(2026, 12, 29, 6, 42, tzinfo=TZ),
+            "theme": "default",
+            "layout": "bedroom",
+            "clock_style": "sleek",
+            "border_style": "minimal",
+            "clock_24h": False,
+            "dimmed": False,
+            "units": "imperial",
+            "location": "Seattle, WA",
+            "code": 2,
+            "temp": 47.0,
+            "feels": 44.0,
+            "humidity": 71,
+            "wind": 5.0,
+            "is_day": True,
+            "caption": "tty1  •  pidash --bedroom (huge clock + huge weather, no calendar)  •  120×33",
+        },
+        # 6. Bedroom mode (crimson night-vision theme + night-dim, late night moon)
+        {
+            "filename": "bedroom-crimson.png",
+            "now": datetime(2026, 12, 29, 23, 18, tzinfo=TZ),
+            "theme": "crimson",
+            "layout": "bedroom",
+            "clock_style": "sleek",
+            "border_style": "minimal",
+            "clock_24h": False,
+            "dimmed": False,
+            "units": "imperial",
+            "location": "Seattle, WA",
+            "code": 0,
+            "temp": 41.0,
+            "feels": 38.0,
+            "humidity": 74,
+            "wind": 4.0,
+            "is_day": False,
+            "caption": "tty1  •  pidash --bedroom --theme crimson (night-vision bedside mode)  •  120×33",
+        },
     ]
 
     for spec in specs:
         now = spec["now"]
+        layout = spec.get("layout", "dashboard")
+        show_status = layout != "bedroom"
         cfg = AppConfig(
             timezone="America/Los_Angeles",
             display=DisplayConfig(
                 clock_24h=spec["clock_24h"],
                 theme=spec["theme"],
+                layout=layout,
                 clock_style=spec["clock_style"],
                 border_style=spec["border_style"],
+                show_status_bar=show_status,
                 dim_start_hour=22 if spec["dimmed"] else None,
                 dim_end_hour=6 if spec["dimmed"] else None,
             ),
@@ -695,7 +791,7 @@ def generate_all() -> None:
                 units=spec["units"],
             ),
             calendar=CalendarConfig(
-                enabled=True,
+                enabled=layout != "bedroom",
                 days_ahead=10,
                 feeds=(
                     CalendarFeedConfig("Personal", "https://example.com/personal.ics", "cyan"),
@@ -717,7 +813,7 @@ def generate_all() -> None:
                 is_day=spec["is_day"],
                 units=spec["units"],
             ),
-            calendar=_sample_calendar(now),
+            calendar=_sample_calendar(now) if layout != "bedroom" else None,
             weather_error=None,
             calendar_error=None,
             refreshing_weather=False,
@@ -725,10 +821,11 @@ def generate_all() -> None:
         )
         ui_state = UIRuntimeState(
             theme=spec["theme"],
+            layout=layout,
             clock_style=spec["clock_style"],
             border_style=spec["border_style"],
             dim_override=True if spec["dimmed"] else None,
-            show_status_bar=True,
+            show_status_bar=show_status,
             demo=False,
         )
 

@@ -9,15 +9,24 @@ A lightweight, zero-dependency Python `curses` wall dashboard designed as a self
 - **Sleek Thin-Line Clock & Live `NOW` Progress Rail**: Airy 5-row rounded-line clock (with optional `block` retro style and automatic 3-row `compact` fallback), 12h/24h toggle, and a rail-anchored `NOW` header block with a live elapsed progress bar and remaining-time readout.
 - **Hero Current Weather & Zero-Redundancy Forecast**: Multi-color pure-ASCII weather icon (warm sun, silver cloud, cool rain—never broken emoji boxes on Linux `tty1`) paired with a glanceable **3-row temperature hero** in the header, freeing the right column for a clean **5-Day Forecast → Next Hours → Conditions** flow powered by [Open-Meteo](https://open-meteo.com/) (free, no API key required).
 - **Structured Calendar Time Hierarchy**: Pure-Python RFC 5545 `.ics` parser (Google Calendar, Apple iCloud `webcal://`, Outlook/M365 with Windows timezones, local files, full `RRULE`/`EXDATE`/`RECURRENCE-ID`) with trailing day-header hairlines, flush `◆` all-day banners, a continuous `TODAY` vertical rail that automatically fades completed events, and an inline countdown on your next event today.
+- **Bedroom Mode (`--bedroom`)**: A zero-stress bedside layout with a **huge 9-row clock**, a **huge 5-row temperature + 6-row weather icon**, no calendar or looming events, hidden status bar by default, and a deep-red **`crimson`** night-vision theme.
 - **Built for Unattended Pi Displays**:
   - **Zero third-party dependencies** — uses only Python 3.11+ standard library (`curses`, `tomllib`, `zoneinfo`, `urllib`).
   - **Non-blocking background refreshes** + atomic disk cache so offline boots or Wi-Fi drops keep displaying the last known data instead of crashing.
-  - **4 built-in themes** (`default`, `amber`, `phosphor`, `mono`), frameless `minimal` / `rounded` / `box` chrome, and scheduled or manual **Night Dim mode**.
+  - **5 built-in themes** (`default`, `amber`, `phosphor`, `crimson`, `mono`), frameless `minimal` / `rounded` / `box` chrome, and scheduled or manual **Night Dim mode**.
   - **Kiosk mode** (`--kiosk`) + ready-to-use `systemd` unit for `tty1` under `multi-user.target`.
+
+## Bedroom Mode (`--bedroom`)
+
+Optimized for a bedside Raspberry Pi with zero calendar clutter or status-bar noise—just a huge clock, quiet date, and huge weather:
+
+| Morning (`--bedroom`) | Night-Vision Crimson (`--bedroom --theme crimson`) |
+| :---: | :---: |
+| ![pidash bedroom mode](docs/screenshots/bedroom-default.png) | ![pidash bedroom crimson night-vision mode](docs/screenshots/bedroom-crimson.png) |
 
 ## Themes & Night-Dim Gallery
 
-Cycle themes (`t`), clock styles (`c`), and border styles (`b`) live, or set them in `config.toml`:
+Cycle themes (`t`), layouts (`l`), clock styles (`c`), and border styles (`b`) live, or set them in `config.toml`:
 
 | Retro Amber (`--theme amber --border-style rounded`, 24h) | Classic Green Phosphor (`--theme phosphor`, metric) |
 | :---: | :---: |
@@ -34,7 +43,12 @@ Toggle manually with `d` or schedule `dim_start_hour` / `dim_end_hour` in `confi
 Run immediately with realistic sample weather and calendar events — no config or network needed:
 
 ```bash
+# Full wall dashboard (clock + calendar + weather)
 python3 -m pidash --demo
+
+# Bedroom bedside mode (huge clock + huge weather, no calendar)
+python3 -m pidash --demo --bedroom
+python3 -m pidash --demo --bedroom --theme crimson
 ```
 
 Preview a single frame in plain text (great over SSH or for testing dimensions):
@@ -48,7 +62,8 @@ python3 -m pidash --demo --render-once --cols 120 --rows 33
 | Key | Action |
 | --- | --- |
 | `r` | Refresh weather & calendar feeds now |
-| `t` | Cycle color theme (`default` / `amber` / `phosphor` / `mono`) |
+| `t` | Cycle color theme (`default` / `amber` / `phosphor` / `crimson` / `mono`) |
+| `l` | Toggle layout (`dashboard` / `bedroom`) |
 | `c` | Cycle clock style (`sleek` / `block` / `compact`) |
 | `b` | Cycle border style (`minimal` / `rounded` / `box`) |
 | `d` | Toggle night-dim mode |

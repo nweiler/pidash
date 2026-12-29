@@ -313,6 +313,44 @@ def test_structured_scan_hero_temp_icons_and_calendar_hierarchy() -> None:
     assert "5-DAY FORECAST" in rendered
 
 
+def test_bedroom_layout_rendering_and_cli(capsys: pytest.CaptureFixture[str]) -> None:
+    from pidash.art import get_large_colored_weather_icon, render_huge_clock, render_large_temp
+
+    assert len(render_huge_clock("06:42")) == 9
+    assert len(render_huge_clock("23:18", ascii_only=True)) == 9
+    assert len(render_large_temp(47)) == 5
+    assert len(render_large_temp(-5, ascii_only=True)) == 5
+    for kind in ("clear", "clear_night", "partly_cloudy", "rain", "storm", "snow"):
+        assert len(get_large_colored_weather_icon(kind)) == 6
+
+    # Even if calendar events are present in state, bedroom layout must NEVER display them
+    now = datetime(2026, 12, 29, 6, 42, tzinfo=TZ_LA)
+    state = DashboardState(make_demo_weather(TZ_LA), make_demo_calendar(TZ_LA), None, None, False, False)
+    for cols, rows in ((80, 24), (120, 33), (160, 48)):
+        canvas = TextBufferCanvas(height=rows, width=cols)
+        ui_state = UIRuntimeState(layout="bedroom", theme="crimson", show_status_bar=False)
+        render_dashboard(canvas, state, AppConfig(), now, ui_state)
+        rendered = canvas.to_string()
+        assert len(rendered.splitlines()) == rows
+        assert "UPCOMING CALENDAR" not in rendered
+        assert "Farmers Market" not in rendered
+        assert "Tuesday, December 29" in rendered
+        assert "Partly Cloudy" in rendered
+
+    # CLI --bedroom --theme crimson --render-once works cleanly
+    rc = cli_main(["--demo", "--bedroom", "--theme", "crimson", "--render-once", "--cols", "120", "--rows", "33"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "UPCOMING CALENDAR" not in out
+    assert "Seattle, WA" in out
+
+    # Config defaults show_status_bar=False for bedroom layout
+    cfg = parse_config_dict({"display": {"layout": "bedroom", "theme": "crimson"}})
+    assert cfg.display.layout == "bedroom"
+    assert cfg.display.theme == "crimson"
+    assert cfg.display.show_status_bar is False
+
+
 def test_cli_check_config_and_render_once(capsys: pytest.CaptureFixture[str]) -> None:
     rc = cli_main(["--check-config"])
     assert rc == 0
@@ -354,8 +392,8 @@ def test_live_curses_pty_under_term_linux() -> None:
                 if b"UPCOMING CALENDAR" in collected:
                     break
         assert b"UPCOMING CALENDAR" in collected
-        # Cycle theme ('t'), clock ('c'), border ('b'), toggle dim ('d'), open help ('?'), then quit ('q')
-        os.write(master_fd, b"tcbd?q")
+        # Cycle theme ('t'), toggle bedroom layout ('l'), clock ('c'), border ('b'), dim ('d'), help ('?'), quit ('q')
+        os.write(master_fd, b"tlcbd?q")
         wait_deadline = time.monotonic() + 4.0
         while proc.poll() is None and time.monotonic() < wait_deadline:
             ready, _, _ = select.select([master_fd], [], [], 0.05)

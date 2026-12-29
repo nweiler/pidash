@@ -8,7 +8,7 @@ import sys
 from datetime import datetime
 
 from . import __version__
-from .config import VALID_BORDER_STYLES, VALID_CLOCK_STYLES, VALID_THEMES, load_config
+from .config import VALID_BORDER_STYLES, VALID_CLOCK_STYLES, VALID_LAYOUTS, VALID_THEMES, load_config
 from .ical import fetch_calendars, make_demo_calendar
 from .models import resolve_timezone
 from .state import DashboardState
@@ -26,6 +26,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--kiosk", action="store_true", help="Kiosk mode: disable 'q' exit key (use SIGTERM/Ctrl+C)")
     parser.add_argument("--ascii", action="store_true", help="Use pure ASCII characters instead of Unicode box drawing")
     parser.add_argument("--theme", choices=VALID_THEMES, help="Override color theme")
+    parser.add_argument("--layout", choices=VALID_LAYOUTS, help="Layout mode: 'dashboard' or 'bedroom' (clock + weather only)")
+    parser.add_argument("--bedroom", action="store_true", help="Shortcut for --layout bedroom (huge clock + huge weather, no calendar)")
     parser.add_argument("--clock-style", choices=VALID_CLOCK_STYLES, help="Override clock digit style (sleek/block/compact)")
     parser.add_argument("--border-style", choices=VALID_BORDER_STYLES, help="Override layout frame style (minimal/rounded/box)")
     parser.add_argument("--check-config", action="store_true", help="Validate config and print summary, then exit")
@@ -50,9 +52,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"pidash: failed to load config: {exc}", file=sys.stderr)
         return 2
 
-    # Apply CLI overrides onto immutable DisplayConfig
+    chosen_layout = "bedroom" if args.bedroom else (args.layout if args.layout else config.display.layout)
+    switched_to_bedroom = chosen_layout == "bedroom" and config.display.layout != "bedroom"
+    show_status_bar = False if switched_to_bedroom else config.display.show_status_bar
+
     display = dataclasses.replace(
         config.display,
+        layout=chosen_layout,
+        show_status_bar=show_status_bar,
         kiosk_mode=True if args.kiosk else config.display.kiosk_mode,
         ascii_only=True if args.ascii else config.display.ascii_only,
         theme=args.theme if args.theme else config.display.theme,
@@ -67,23 +74,28 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Config file : {config_path or '(none — using defaults)'}")
         print(f"Timezone    : {config.timezone} -> {tz}")
         print(
-            f"Theme       : {config.display.theme} (clock={config.display.clock_style}, "
-            f"border={config.display.border_style}, ascii_only={config.display.ascii_only}, kiosk={config.display.kiosk_mode})"
+            f"Display     : layout={config.display.layout}, theme={config.display.theme}, "
+            f"clock={config.display.clock_style}, border={config.display.border_style}, "
+            f"ascii_only={config.display.ascii_only}, kiosk={config.display.kiosk_mode}"
         )
         print(
             f"Weather     : enabled={config.weather.enabled}, location={config.weather.location_name!r}, "
             f"coords=({config.weather.latitude}, {config.weather.longitude}), units={config.weather.units}"
         )
-        print(f"Calendars   : enabled={config.calendar.enabled}, feeds={len(config.calendar.feeds)}, days_ahead={config.calendar.days_ahead}")
+        print(
+            f"Calendars   : enabled={config.calendar.enabled and config.display.layout != 'bedroom'}, "
+            f"feeds={len(config.calendar.feeds)}, days_ahead={config.calendar.days_ahead}"
+        )
         for feed in config.calendar.feeds:
             print(f"  - {feed.name} ({feed.color}): {feed.url}")
         return 0
 
     if args.render_once:
         now = datetime.now(tz)
+        want_cal = config.calendar.enabled and config.display.layout != "bedroom"
         if args.demo:
             wx = make_demo_weather(tz, units=config.weather.units, location_name=config.weather.location_name)
-            cal = make_demo_calendar(tz)
+            cal = make_demo_calendar(tz) if want_cal else None
             wx_err, cal_err = None, None
         else:
             wx, wx_err = None, None
@@ -94,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
                     wx_err = wx.error
                 except Exception as exc:
                     wx_err = str(exc)
-            if config.calendar.enabled and config.calendar.feeds:
+            if want_cal and config.calendar.feeds:
                 try:
                     cal = fetch_calendars(config.calendar, tz, config.cache_dir, now=now)
                     cal_err = "; ".join(cal.errors) if cal.errors else None
@@ -110,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         ui_state = UIRuntimeState(
             theme=config.display.theme,
+            layout=config.display.layout,
             clock_style=config.display.clock_style,
             border_style=config.display.border_style,
             show_status_bar=config.display.show_status_bar,

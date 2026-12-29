@@ -376,6 +376,272 @@ def get_weather_icon(kind: str) -> tuple[str, str, str, str]:
     return tuple("".join(seg for seg, _ in row) for row in rows)  # type: ignore[return-value]
 
 
+# Huge 9-row x 9-col sleek thin-line rounded digits for bedroom mode
+_DIGITS_9_SLEEK: dict[str, tuple[str, ...]] = {
+    "0": (
+        "╭───────╮",
+        "│       │",
+        "│       │",
+        "│       │",
+        "│       │",
+        "│       │",
+        "│       │",
+        "│       │",
+        "╰───────╯",
+    ),
+    "1": (
+        "    ──╮  ",
+        "      │  ",
+        "      │  ",
+        "      │  ",
+        "      │  ",
+        "      │  ",
+        "      │  ",
+        "      │  ",
+        "   ───┴──",
+    ),
+    "2": (
+        "╭───────╮",
+        "        │",
+        "        │",
+        "        │",
+        "╭───────╯",
+        "│        ",
+        "│        ",
+        "│        ",
+        "╰────────",
+    ),
+    "3": (
+        "╭───────╮",
+        "        │",
+        "        │",
+        "        │",
+        "  ──────┤",
+        "        │",
+        "        │",
+        "        │",
+        "╰───────╯",
+    ),
+    "4": (
+        "╷       ╷",
+        "│       │",
+        "│       │",
+        "│       │",
+        "╰───────┤",
+        "        │",
+        "        │",
+        "        │",
+        "        ╵",
+    ),
+    "5": (
+        "╭────────",
+        "│        ",
+        "│        ",
+        "│        ",
+        "╰───────╮",
+        "        │",
+        "        │",
+        "        │",
+        "╰───────╯",
+    ),
+    "6": (
+        "╭───────╮",
+        "│        ",
+        "│        ",
+        "│        ",
+        "├───────╮",
+        "│       │",
+        "│       │",
+        "│       │",
+        "╰───────╯",
+    ),
+    "7": (
+        "────────╮",
+        "        │",
+        "       ╱ ",
+        "      ╱  ",
+        "     ╱   ",
+        "    │    ",
+        "    │    ",
+        "    │    ",
+        "    ╵    ",
+    ),
+    "8": (
+        "╭───────╮",
+        "│       │",
+        "│       │",
+        "│       │",
+        "├───────┤",
+        "│       │",
+        "│       │",
+        "│       │",
+        "╰───────╯",
+    ),
+    "9": (
+        "╭───────╮",
+        "│       │",
+        "│       │",
+        "│       │",
+        "╰───────┤",
+        "        │",
+        "        │",
+        "        │",
+        "╰───────╯",
+    ),
+    ":": (
+        "     ",
+        "     ",
+        "  •  ",
+        "     ",
+        "     ",
+        "     ",
+        "  •  ",
+        "     ",
+        "     ",
+    ),
+    " ": (
+        "     ",
+        "     ",
+        "     ",
+        "     ",
+        "     ",
+        "     ",
+        "     ",
+        "     ",
+        "     ",
+    ),
+}
+
+_DIGITS_9_ASCII: dict[str, tuple[str, ...]] = {
+    k: tuple(
+        row.replace("╭", ".")
+        .replace("╮", ".")
+        .replace("╰", "'")
+        .replace("╯", "'")
+        .replace("─", "-")
+        .replace("│", "|")
+        .replace("╷", "|")
+        .replace("╵", "|")
+        .replace("├", "+")
+        .replace("┤", "+")
+        .replace("┴", "+")
+        .replace("╱", "/")
+        .replace("•", "o")
+        for row in rows
+    )
+    for k, rows in _DIGITS_9_SLEEK.items()
+}
+
+
+def render_huge_clock(text: str, ascii_only: bool = False) -> list[str]:
+    """Render a time string like '06:42' into 9-row huge sleek rounded lines for bedroom mode."""
+    glyphs = _DIGITS_9_ASCII if ascii_only else _DIGITS_9_SLEEK
+    return ["  ".join(glyphs.get(ch, glyphs[" "])[r] for ch in text) for r in range(9)]
+
+
+# 5-row huge temperature (reuses 5-row sleek digits + subtle degree mark)
+def render_large_temp(temp_int: int, ascii_only: bool = False, style: str = "sleek") -> list[str]:
+    """Render an integer temperature like 52 or -4 into a 5-row large bedroom hero."""
+    glyphs = _DIGITS_5_SLEEK_ASCII if ascii_only else _DIGITS_5_SLEEK
+    minus_glyph = ("     ", "     ", "─────" if not ascii_only else "-----", "     ", "     ")
+    deg_col = (" °" if not ascii_only else " o", "  ", "  ", "  ", "  ")
+    digits = str(temp_int)
+    rows: list[str] = []
+    for r in range(5):
+        if style == "block":
+            block = "#" if ascii_only else "█"
+            parts = [
+                ("#####" if ch == "-" else _DIGITS_5_BLOCK.get(ch, _DIGITS_5_BLOCK[" "])[r]).replace("#", block)
+                for ch in digits
+            ]
+        else:
+            parts = [minus_glyph[r] if ch == "-" else glyphs.get(ch, glyphs[" "])[r] for ch in digits]
+        rows.append(" ".join(parts) + deg_col[r])
+    return rows
+
+
+# 6-row x 17-col large multi-color pure-ASCII weather icons for bedroom mode
+LARGE_COLORED_WEATHER_ICONS: dict[str, tuple[tuple[tuple[str, str], ...], ...]] = {
+    "clear": (
+        ((r"     \   |   /   ", "sun"),),
+        ((r"       .---.     ", "sun"),),
+        ((r"  --- (     ) ---", "sun"),),
+        ((r"       '---'     ", "sun"),),
+        ((r"     /   |   \   ", "sun"),),
+        ((r"                 ", "sun"),),
+    ),
+    "clear_night": (
+        ((r"      _..._      ", "sun"),),
+        ((r"    .'   .'    ", "sun"), ("* ", "bold")),
+        ((r"   /    /        ", "sun"),),
+        ((r"   \    \     ", "sun"), ("·  ", "dim")),
+        ((r"    '.   '.   ", "sun"), ("*  ", "bold")),
+        ((r"      `---`      ", "sun"),),
+    ),
+    "partly_cloudy": (
+        ((r"    \   |   /    ", "sun"),),
+        ((r"   -- (   ) ", "sun"), (r".--. ", "cloud")),
+        ((r"    /  '-", "sun"), (r".-(    ).", "cloud")),
+        ((r"      .(       ).", "cloud"),),
+        ((r"     (_____.____)", "cloud"),),
+        ((r"                 ", "cloud"),),
+    ),
+    "cloudy": (
+        ((r"                 ", "cloud"),),
+        ((r"       .----.    ", "cloud"),),
+        ((r"    .-(      ).  ", "cloud"),),
+        ((r"  .(            )", "cloud"),),
+        ((r" (______._______)", "cloud"),),
+        ((r"                 ", "cloud"),),
+    ),
+    "fog": (
+        ((r"                 ", "dim"),),
+        ((r"  _ - _ - _ - _  ", "dim"),),
+        ((r"   - _ - _ - _ - ", "cloud"),),
+        ((r"  _ - _ - _ - _  ", "dim"),),
+        ((r"   - _ - _ - _ - ", "cloud"),),
+        ((r"                 ", "dim"),),
+    ),
+    "drizzle": (
+        ((r"      .----.     ", "cloud"),),
+        ((r"   .-(      ).   ", "cloud"),),
+        ((r"  (_____._____)  ", "cloud"),),
+        ((r"    '   '   '    ", "rain"),),
+        ((r"   '   '   '     ", "rain"),),
+        ((r"                 ", "rain"),),
+    ),
+    "rain": (
+        ((r"      .----.     ", "cloud"),),
+        ((r"   .-(      ).   ", "cloud"),),
+        ((r"  (_____._____)  ", "cloud"),),
+        ((r"   /  /  /  /  / ", "rain"),),
+        ((r"  /  /  /  /  /  ", "rain"),),
+        ((r"                 ", "rain"),),
+    ),
+    "snow": (
+        ((r"      .----.     ", "cloud"),),
+        ((r"   .-(      ).   ", "cloud"),),
+        ((r"  (_____._____)  ", "cloud"),),
+        ((r"   *   *   *   * ", "bold"),),
+        ((r"     *   *   *   ", "dim"),),
+        ((r"                 ", "bold"),),
+    ),
+    "storm": (
+        ((r"      .----.     ", "cloud"),),
+        ((r"   .-(      ).   ", "cloud"),),
+        ((r"  (_____._____)  ", "cloud"),),
+        ((r"   /  ", "rain"), (r"_/_", "sun"), (r"  /  /  ", "rain")),
+        ((r"  /  ", "rain"), (r" / ", "sun"), (r"  /  /   ", "rain")),
+        ((r"                 ", "rain"),),
+    ),
+}
+
+
+def get_large_colored_weather_icon(kind: str) -> tuple[tuple[tuple[str, str], ...], ...]:
+    """Return a 6-line large multi-color pure-ASCII weather icon for bedroom mode."""
+    return LARGE_COLORED_WEATHER_ICONS.get(kind, LARGE_COLORED_WEATHER_ICONS["cloudy"])
+
+
 def format_precip_bar(percent: int, width: int, box: BoxChars) -> str:
     """Render a sleek horizontal precipitation bar of exact `width` characters."""
     clamped = max(0, min(100, percent))

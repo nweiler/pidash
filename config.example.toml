@@ -16,8 +16,11 @@ clock_24h = false
 show_seconds = false
 date_format = "%A, %B %-d, %Y"
 
-# Color theme: "default", "amber", "phosphor", or "mono"
+# Color theme: "default", "amber", "phosphor", "crimson" (night-vision red), or "mono"
 theme = "default"
+
+# Layout mode: "dashboard" (clock + calendar + weather) or "bedroom" (huge clock + huge weather, no calendar)
+layout = "dashboard"
 
 # Clock digit style: "sleek" (thin rounded lines), "block" (solid retro blocks), or "compact" (3-row)
 clock_style = "sleek"
@@ -28,6 +31,7 @@ border_style = "minimal"
 # Set true if your Linux console font lacks UTF-8 box-drawing characters.
 ascii_only = false
 
+# Defaults to true for "dashboard" and false for "bedroom" (toggle anytime with 's').
 show_status_bar = true
 
 # When true, pressing 'q' will not exit (useful on unattended tty1 displays).

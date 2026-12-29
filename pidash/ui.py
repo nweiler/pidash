@@ -14,10 +14,13 @@ from .art import (
     BoxChars,
     get_box_chars,
     get_colored_weather_icon,
+    get_large_colored_weather_icon,
     render_big_clock,
+    render_huge_clock,
+    render_large_temp,
     render_medium_temp,
 )
-from .config import VALID_BORDER_STYLES, VALID_CLOCK_STYLES, VALID_THEMES, AppConfig
+from .config import VALID_BORDER_STYLES, VALID_CLOCK_STYLES, VALID_LAYOUTS, VALID_THEMES, AppConfig
 from .models import CalendarEvent, CalendarSnapshot, WeatherSnapshot
 from .state import DashboardState, DashboardStore
 from .weather import describe_wmo, wmo_icon_kind
@@ -220,6 +223,44 @@ class CursesCanvas:
                 "allday_red": p_red | dim_flag,
                 "allday_white": p_white | curses.A_DIM,
             }
+        elif self._theme == "crimson":
+            # Sleep-friendly deep red palette preserving night vision (zero blue light)
+            self._attrs = {
+                "normal": p_red | dim_flag,
+                "bold": p_red | bold_flag | dim_flag,
+                "dim": p_red | curses.A_DIM,
+                "past": p_red | curses.A_DIM,
+                "border": p_red | curses.A_DIM,
+                "day_rule": p_red | curses.A_DIM,
+                "accent": p_red | bold_flag | dim_flag,
+                "title": p_red | bold_flag | dim_flag,
+                "clock": p_red | bold_flag | dim_flag,
+                "hero_temp": p_red | bold_flag | dim_flag,
+                "temp": p_red | bold_flag | dim_flag,
+                "sun": p_red | bold_flag | dim_flag,
+                "cloud": p_red | curses.A_DIM,
+                "rain": p_red | dim_flag,
+                "now_badge": p_red | bold_flag | dim_flag,
+                "now_rail": p_red | bold_flag | dim_flag,
+                "today_rail": p_red | curses.A_DIM,
+                "warn": p_yellow | dim_flag,
+                "error": p_red | bold_flag,
+                "status": p_red | curses.A_DIM,
+                "cal_cyan": p_red | bold_flag | dim_flag,
+                "cal_green": p_red | dim_flag,
+                "cal_yellow": p_yellow | curses.A_DIM,
+                "cal_magenta": p_red | dim_flag,
+                "cal_blue": p_red | curses.A_DIM,
+                "cal_red": p_red | bold_flag | dim_flag,
+                "cal_white": p_red | dim_flag,
+                "allday_cyan": p_red | curses.A_DIM,
+                "allday_green": p_red | curses.A_DIM,
+                "allday_yellow": p_red | curses.A_DIM,
+                "allday_magenta": p_red | curses.A_DIM,
+                "allday_blue": p_red | curses.A_DIM,
+                "allday_red": p_red | dim_flag,
+                "allday_white": p_red | curses.A_DIM,
+            }
         else:
             # Calm, structured dark wall-display palette
             self._attrs = {
@@ -283,6 +324,7 @@ class CursesCanvas:
 @dataclass
 class UIRuntimeState:
     theme: str = "default"
+    layout: str = "dashboard"
     clock_style: str = "sleek"
     border_style: str = "minimal"
     dim_override: bool | None = None
@@ -431,6 +473,198 @@ def _day_heading(d: date, today: date, ascii_only: bool) -> str:
     return f"{day_name}{sep}{md}"
 
 
+def _render_bedroom(
+    canvas: Canvas,
+    state: DashboardState,
+    config: AppConfig,
+    now: datetime,
+    ui_state: UIRuntimeState,
+    box: BoxChars,
+) -> None:
+    """Render serene bedside layout: huge clock + huge weather, no calendar, minimal chrome."""
+    h = canvas.height
+    w = canvas.width
+    ascii_only = config.display.ascii_only
+    clock_style = ui_state.clock_style or config.display.clock_style
+    border_style = ui_state.border_style or config.display.border_style
+    show_status = ui_state.show_status_bar and h >= 18
+
+    # Optional subtle outer frame only if user explicitly selected rounded/box
+    if border_style != "minimal":
+        canvas.put(0, 0, box.tl + (box.h * (w - 2)) + box.tr, "border")
+        for y in range(1, h - 1):
+            canvas.put(y, 0, box.v, "border")
+            canvas.put(y, w - 1, box.v, "border")
+        canvas.put(h - 1, 0, box.bl + (box.h * (w - 2)) + box.br, "border")
+
+    avail_h = h - (2 if show_status else 0) - (2 if border_style != "minimal" else 0)
+    top_bound = 1 if border_style != "minimal" else 0
+
+    if config.display.clock_24h:
+        time_str = now.strftime("%H:%M:%S" if config.display.show_seconds else "%H:%M")
+        ampm = ""
+    else:
+        hour_12 = now.hour % 12 or 12
+        sec_part = f":{now.second:02d}" if config.display.show_seconds else ""
+        time_str = f"{hour_12:02d}:{now.minute:02d}{sec_part}"
+        ampm = "AM" if now.hour < 12 else "PM"
+
+    # Choose scale: Huge 9-row clock + 6-row weather icon + 5-row temp when room allows
+    use_huge = (avail_h >= 24) and (w >= 86) and not config.display.show_seconds and clock_style != "block"
+    if use_huge:
+        clock_lines = render_huge_clock(time_str, ascii_only=ascii_only)
+    else:
+        use_compact = (avail_h < 18) or (w < 58) or (clock_style == "compact")
+        clock_lines = render_big_clock(time_str, compact=use_compact, ascii_only=ascii_only, style=clock_style)
+
+    clock_h = len(clock_lines)
+    clock_text_w = max(len(line) for line in clock_lines)
+    total_clock_w = clock_text_w + (4 if ampm else 0)
+
+    has_weather = config.weather.enabled
+    weather_h = (6 if use_huge else 4) if has_weather else 0
+
+    # Total vertical composition height: clock + gap + date + gap + divider + gap + weather
+    gap_after_clock = 2 if avail_h >= 28 else 1
+    gap_around_div = 2 if avail_h >= 30 else 1
+    if has_weather:
+        block_h = clock_h + gap_after_clock + 1 + gap_around_div + 1 + gap_around_div + weather_h
+    else:
+        block_h = clock_h + gap_after_clock + 1
+
+    start_y = top_bound + max(1, (avail_h - block_h) // 2)
+
+    # --- 1. Huge Centered Clock ---
+    clock_x = max(2, (w - total_clock_w) // 2)
+    for idx, line in enumerate(clock_lines):
+        canvas.put(start_y + idx, clock_x, line, "clock")
+    if ampm:
+        canvas.put(start_y + clock_h - 1, clock_x + clock_text_w + 2, ampm, "dim")
+
+    # --- 2. Quiet Centered Date (omit year for calmer bedside feel if default format) ---
+    date_y = start_y + clock_h + gap_after_clock
+    date_fmt = "%A, %B %-d" if config.display.date_format == "%A, %B %-d, %Y" else config.display.date_format
+    date_str = _safe_strftime(now, date_fmt)
+    if len(date_str) > w - 6:
+        date_str = _safe_strftime(now, "%a, %b %-d")
+    canvas.put(date_y, max(2, (w - len(date_str)) // 2), date_str, "dim")
+
+    # --- 3. Subtle Floating Hairline + Huge Centered Weather ---
+    if has_weather:
+        div_y = date_y + 1 + gap_around_div
+        div_w = min(w - 12, max(40, int(w * 0.66)))
+        if div_w > 10:
+            canvas.put(div_y, max(2, (w - div_w) // 2), box.h * div_w, "border")
+
+        wx_y = div_y + 1 + gap_around_div
+        weather = state.weather
+        if weather is None:
+            msg = "Updating weather..." if state.refreshing_weather else (state.weather_error or "Weather unavailable")
+            canvas.put(wx_y + 1, max(2, (w - len(msg)) // 2), msg, "dim")
+        else:
+            cur = weather.current
+            deg_unit = "F" if cur.temp_unit.endswith("F") else "C"
+            ds = box.deg if not ascii_only else ""
+            sep = " - " if ascii_only else " · "
+            cond = describe_wmo(cur.weather_code)
+            icon_kind = wmo_icon_kind(cur.weather_code, cur.is_day)
+
+            if use_huge:
+                icon_rows = get_large_colored_weather_icon(icon_kind)
+                icon_w = 17
+                temp_lines = render_large_temp(round(cur.temperature), ascii_only=ascii_only, style=clock_style)
+                temp_w = max(len(l) for l in temp_lines) + 1  # + unit
+                meta_lines: list[tuple[str, str]] = [(cond, "bold")]
+                if weather.daily:
+                    d0 = weather.daily[0]
+                    meta_lines.append((f"H {round(d0.temp_max)}{ds}  L {round(d0.temp_min)}{ds}{sep}Feels {round(cur.apparent_temperature)}{ds}", "normal"))
+                    rain_pct = d0.precip_probability
+                    meta_lines.append((f"Rain {rain_pct}%{sep}Wind {round(cur.wind_speed)} {cur.wind_unit}", "accent" if rain_pct >= 50 else "dim"))
+                    sun_part = f"{sep}Sun {d0.sunrise}–{d0.sunset}" if (d0.sunrise and d0.sunset and not ascii_only) else ""
+                    loc_line = "Offline cache" if weather.stale else f"{weather.location_name}{sun_part}"
+                    meta_lines.append((loc_line, "warn" if weather.stale else "dim"))
+                else:
+                    meta_lines.append((f"Feels {round(cur.apparent_temperature)}{ds}{sep}Wind {round(cur.wind_speed)} {cur.wind_unit}", "dim"))
+                    meta_lines.append((weather.location_name, "dim"))
+
+                meta_w = max(len(t) for t, _ in meta_lines)
+                gap1 = 4
+                gap2 = 5
+                total_wx_w = icon_w + gap1 + temp_w + gap2 + meta_w
+                if total_wx_w > w - 6:
+                    gap1 = 2
+                    gap2 = 3
+                    meta_w = max(14, (w - 6) - icon_w - gap1 - temp_w - gap2)
+                    total_wx_w = icon_w + gap1 + temp_w + gap2 + meta_w
+
+                wx_x = max(2, (w - total_wx_w) // 2)
+                # Large 6-row multi-color icon
+                for r_idx, segments in enumerate(icon_rows):
+                    cx = wx_x
+                    for seg_text, seg_style in segments:
+                        canvas.put(wx_y + r_idx, cx, seg_text, seg_style)
+                        cx += len(seg_text)
+
+                # Huge 5-row temperature vertically centered against 6-row icon
+                tx = wx_x + icon_w + gap1
+                for i, line in enumerate(temp_lines):
+                    canvas.put(wx_y + i, tx, line, "hero_temp")
+                canvas.put(wx_y + 4, tx + max(len(l) for l in temp_lines), deg_unit, "dim")
+
+                # Calm 4-line metadata block aligned nicely with the 5-row temperature
+                mx = tx + temp_w + gap2
+                row_offsets = (0, 1, 2, 4)
+                for (m_text, m_style), r_off in zip(meta_lines, row_offsets):
+                    canvas.put(wx_y + r_off, mx, _truncate_ascii_safe(m_text, meta_w, ascii_only), m_style)
+            else:
+                # Compact bedroom fallback (e.g. 80x24)
+                icon_rows = get_colored_weather_icon(icon_kind)
+                icon_w = 11
+                temp_lines = render_medium_temp(round(cur.temperature), ascii_only=ascii_only)
+                temp_w = max(len(l) for l in temp_lines) + 2
+                meta_lines = [(cond, "bold")]
+                if weather.daily:
+                    d0 = weather.daily[0]
+                    meta_lines.append((f"H {round(d0.temp_max)}{ds}  L {round(d0.temp_min)}{ds}{sep}Feels {round(cur.apparent_temperature)}{ds}", "normal"))
+                    meta_lines.append((f"{weather.location_name}{sep}Rain {d0.precip_probability}%", "dim"))
+                else:
+                    meta_lines.append((weather.location_name, "dim"))
+                meta_w = max(len(t) for t, _ in meta_lines)
+                total_wx_w = icon_w + 3 + temp_w + 3 + meta_w
+                wx_x = max(2, (w - min(w - 4, total_wx_w)) // 2)
+                for r_idx, segments in enumerate(icon_rows):
+                    cx = wx_x
+                    for seg_text, seg_style in segments:
+                        canvas.put(wx_y + r_idx, cx, seg_text, seg_style)
+                        cx += len(seg_text)
+                tx = wx_x + icon_w + 3
+                for i, line in enumerate(temp_lines):
+                    canvas.put(wx_y + i, tx, line, "hero_temp")
+                canvas.put(wx_y + 2, tx + max(len(l) for l in temp_lines), deg_unit, "dim")
+                mx = tx + temp_w + 3
+                rem_w = max(8, w - mx - 2)
+                for idx, (m_text, m_style) in enumerate(meta_lines):
+                    canvas.put(wx_y + idx, mx, _truncate_ascii_safe(m_text, rem_w, ascii_only), m_style)
+
+    # Optional status bar (hidden by default in bedroom mode; toggle with 's')
+    if show_status:
+        status_y = h - 2 if border_style != "minimal" else h - 1
+        _render_status_bar(
+            canvas=canvas,
+            y=status_y,
+            x0=2,
+            width=max(0, w - 4),
+            state=state,
+            config=config,
+            now=now,
+            ui_state=ui_state,
+            box=box,
+        )
+
+    if ui_state.show_help:
+        _render_help_overlay(canvas, config, state, ui_state, box)
+
+
 def render_dashboard(
     canvas: Canvas,
     state: DashboardState,
@@ -438,17 +672,22 @@ def render_dashboard(
     now: datetime,
     ui_state: UIRuntimeState,
 ) -> None:
-    """Render the full Structured Scan landscape dashboard onto `canvas`."""
+    """Render either the full Structured Scan dashboard or the serene Bedroom layout."""
     h = canvas.height
     w = canvas.width
     ascii_only = config.display.ascii_only
     border_style = ui_state.border_style or config.display.border_style
     clock_style = ui_state.clock_style or config.display.clock_style
+    layout = ui_state.layout or config.display.layout
     box = get_box_chars(ascii_only, border_style=border_style)
 
     if h < 12 or w < 44:
         msg = f"pidash needs >= 44x12 (now {w}x{h})"
         canvas.put(h // 2, max(0, (w - len(msg)) // 2), msg, "warn")
+        return
+
+    if layout == "bedroom":
+        _render_bedroom(canvas, state, config, now, ui_state, box)
         return
 
     minimal = border_style == "minimal"
@@ -1159,11 +1398,14 @@ def _render_status_bar(
 
     sep = " | " if ascii_only else " · "
     left_prefix = f"{box.bullet} {status_word}"
-    left_meta = f"{sep}Wx {wx_age}{sep}Cal {cal_age}"
+    if (ui_state.layout or config.display.layout) == "bedroom":
+        left_meta = f"{sep}Wx {wx_age}"
+    else:
+        left_meta = f"{sep}Wx {wx_age}{sep}Cal {cal_age}"
     if ui_state.dim_override or is_in_dim_window(now, config.display.dim_start_hour, config.display.dim_end_hour):
         left_meta += f"{sep}Dim"
 
-    keys = "r Refresh  t Theme  c Clock  d Dim  ? Help"
+    keys = "r Refresh  t Theme  l Layout  d Dim  ? Help"
     if not config.display.kiosk_mode:
         keys += "  q Quit"
 
@@ -1187,7 +1429,8 @@ def _render_help_overlay(
         "pidash — Keyboard Controls",
         "",
         "  r          Refresh weather & calendars now",
-        "  t          Cycle theme (default / amber / phosphor / mono)",
+        "  t          Cycle theme (default / amber / phosphor / crimson / mono)",
+        "  l          Toggle layout (dashboard / bedroom)",
         "  c          Cycle clock style (sleek / block / compact)",
         "  b          Cycle border style (minimal / rounded / box)",
         "  d          Toggle night-dim mode",
@@ -1198,7 +1441,7 @@ def _render_help_overlay(
         "  q          Quit" + (" (disabled in --kiosk)" if config.display.kiosk_mode else ""),
         "",
         f"  Config: {ui_state.config_path or 'built-in defaults'}",
-        f"  Style : theme={ui_state.theme}, clock={ui_state.clock_style}, border={ui_state.border_style}",
+        f"  Style : layout={ui_state.layout}, theme={ui_state.theme}, clock={ui_state.clock_style}",
     ]
     if state.weather_error:
         lines.append(f"  Wx err: {state.weather_error}")
@@ -1235,6 +1478,7 @@ class DashboardRunner:
         self._store = DashboardStore(config=config, tz=tz, demo=demo)
         self._ui_state = UIRuntimeState(
             theme=config.display.theme,
+            layout=config.display.layout,
             clock_style=config.display.clock_style,
             border_style=config.display.border_style,
             show_status_bar=config.display.show_status_bar,
@@ -1310,6 +1554,11 @@ class DashboardRunner:
         elif key in (ord("t"), ord("T")):
             idx = VALID_THEMES.index(self._ui_state.theme) if self._ui_state.theme in VALID_THEMES else 0
             self._ui_state.theme = VALID_THEMES[(idx + 1) % len(VALID_THEMES)]
+        elif key in (ord("l"), ord("L")):
+            idx = VALID_LAYOUTS.index(self._ui_state.layout) if self._ui_state.layout in VALID_LAYOUTS else 0
+            next_layout = VALID_LAYOUTS[(idx + 1) % len(VALID_LAYOUTS)]
+            self._ui_state.layout = next_layout
+            self._ui_state.show_status_bar = next_layout != "bedroom"
         elif key in (ord("c"), ord("C")):
             idx = VALID_CLOCK_STYLES.index(self._ui_state.clock_style) if self._ui_state.clock_style in VALID_CLOCK_STYLES else 0
             self._ui_state.clock_style = VALID_CLOCK_STYLES[(idx + 1) % len(VALID_CLOCK_STYLES)]

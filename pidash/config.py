@@ -15,7 +15,8 @@ except ModuleNotFoundError:  # pragma: no cover
 
 
 VALID_COLORS = ("cyan", "green", "yellow", "magenta", "blue", "red", "white")
-VALID_THEMES = ("default", "amber", "phosphor", "mono")
+VALID_THEMES = ("default", "amber", "phosphor", "crimson", "mono")
+VALID_LAYOUTS = ("dashboard", "bedroom")
 VALID_CLOCK_STYLES = ("sleek", "block", "compact")
 VALID_BORDER_STYLES = ("minimal", "rounded", "box")
 
@@ -26,6 +27,7 @@ class DisplayConfig:
     show_seconds: bool = False
     date_format: str = "%A, %B %-d, %Y"
     theme: str = "default"
+    layout: str = "dashboard"
     clock_style: str = "sleek"
     border_style: str = "minimal"
     ascii_only: bool = False
@@ -140,12 +142,16 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
     theme = str(disp_raw.get("theme", "default")).lower()
     if theme not in VALID_THEMES:
         theme = "default"
+    layout = str(disp_raw.get("layout", "dashboard")).lower()
+    if layout not in VALID_LAYOUTS:
+        layout = "dashboard"
     clock_style = str(disp_raw.get("clock_style", "sleek")).lower()
     if clock_style not in VALID_CLOCK_STYLES:
         clock_style = "sleek"
     border_style = str(disp_raw.get("border_style", "minimal")).lower()
     if border_style not in VALID_BORDER_STYLES:
         border_style = "minimal"
+    default_status = layout != "bedroom"
     dim_start = disp_raw.get("dim_start_hour")
     dim_end = disp_raw.get("dim_end_hour")
     display = DisplayConfig(
@@ -153,10 +159,11 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
         show_seconds=bool(disp_raw.get("show_seconds", False)),
         date_format=str(disp_raw.get("date_format", "%A, %B %-d, %Y")),
         theme=theme,
+        layout=layout,
         clock_style=clock_style,
         border_style=border_style,
         ascii_only=bool(disp_raw.get("ascii_only", False)),
-        show_status_bar=bool(disp_raw.get("show_status_bar", True)),
+        show_status_bar=bool(disp_raw.get("show_status_bar", default_status)),
         kiosk_mode=bool(disp_raw.get("kiosk_mode", False)),
         dim_start_hour=int(dim_start) % 24 if dim_start is not None else None,
         dim_end_hour=int(dim_end) % 24 if dim_end is not None else None,
