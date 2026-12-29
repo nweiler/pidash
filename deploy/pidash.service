@@ -9,6 +9,7 @@ Conflicts=getty@tty1.service
 Type=simple
 User=pidash
 Group=tty
+SupplementaryGroups=video
 WorkingDirectory=/opt/pidash
 Environment=PYTHONPATH=/opt/pidash
 Environment=TERM=linux

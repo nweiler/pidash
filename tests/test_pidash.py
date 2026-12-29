@@ -351,6 +351,47 @@ def test_bedroom_layout_rendering_and_cli(capsys: pytest.CaptureFixture[str]) ->
     assert cfg.display.show_status_bar is False
 
 
+def test_framebuffer_encoding_and_rendering(tmp_path: Path) -> None:
+    pytest.importorskip("PIL")
+    from pidash.fb import FramebufferInfo, encode_image_for_fb, render_framebuffer_image
+
+    now = datetime(2026, 12, 27, 11, 42, tzinfo=TZ_LA)
+    state = DashboardState(make_demo_weather(TZ_LA), make_demo_calendar(TZ_LA), None, None, False, False)
+
+    # Render both dashboard and bedroom across multiple resolutions & themes
+    for layout, theme, dims in (
+        ("dashboard", "default", (1920, 1080)),
+        ("dashboard", "amber", (1280, 720)),
+        ("bedroom", "crimson", (1920, 1080)),
+        ("bedroom", "default", (800, 480)),
+    ):
+        ui_state = UIRuntimeState(layout=layout, theme=theme, show_status_bar=False)
+        img = render_framebuffer_image(dims[0], dims[1], state, AppConfig(), now, ui_state)
+        assert img.size == dims
+        assert img.mode == "RGB"
+
+    # Test 32-bit BGRX, 32-bit RGBX with stride padding, 24-bit BGR, and 16-bit RGB565 encoders
+    small = render_framebuffer_image(32, 16, state, AppConfig(), now, UIRuntimeState(layout="bedroom"))
+    raw_bgra = encode_image_for_fb(small, FramebufferInfo(32, 16, 32, 32 * 4, red_offset=16, green_offset=8, blue_offset=0))
+    assert len(raw_bgra) == 32 * 16 * 4
+
+    raw_padded = encode_image_for_fb(small, FramebufferInfo(32, 16, 32, 36 * 4, red_offset=0, green_offset=8, blue_offset=16))
+    assert len(raw_padded) == 36 * 4 * 16
+
+    raw_24 = encode_image_for_fb(small, FramebufferInfo(32, 16, 24, 32 * 3, red_offset=16, green_offset=8, blue_offset=0))
+    assert len(raw_24) == 32 * 16 * 3
+
+    raw_565 = encode_image_for_fb(small, FramebufferInfo(32, 16, 16, 32 * 2, red_offset=11, green_offset=5, blue_offset=0))
+    assert len(raw_565) == 32 * 16 * 2
+
+    # End-to-end CLI --output-png
+    out_png = tmp_path / "preview.png"
+    rc = cli_main(["--demo", "--bedroom", "--theme", "crimson", "--output-png", str(out_png), "--fb-size", "1280x720"])
+    assert rc == 0
+    assert out_png.is_file()
+    assert out_png.stat().st_size > 1024
+
+
 def test_cli_check_config_and_render_once(capsys: pytest.CaptureFixture[str]) -> None:
     rc = cli_main(["--check-config"])
     assert rc == 0

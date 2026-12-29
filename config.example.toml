@@ -22,10 +22,19 @@ theme = "default"
 # Layout mode: "dashboard" (clock + calendar + weather) or "bedroom" (huge clock + huge weather, no calendar)
 layout = "dashboard"
 
-# Clock digit style: "sleek" (thin rounded lines), "block" (solid retro blocks), or "compact" (3-row)
-clock_style = "sleek"
+# Display backend:
+#   "auto"   — TrueType framebuffer (/dev/fb0) on Pi console, curses over SSH (recommended)
+#   "fb"     — Always render TrueType graphics to Linux framebuffer (requires python3-pil)
+#   "curses" — Text-only curses TUI (zero external dependencies)
+renderer = "auto"
+fb_device = "/dev/fb0"
 
-# Layout chrome style: "minimal" (frameless floating hairlines), "rounded" (╭─╮ frame), or "box" (┌─┐ frame)
+# Optional TrueType font overrides for framebuffer mode (auto-detects Inter/Roboto/Liberation/DejaVu if blank)
+# font_regular = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+# font_bold = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
+
+# Curses-only clock & frame styling:
+clock_style = "sleek"
 border_style = "minimal"
 
 # Set true if your Linux console font lacks UTF-8 box-drawing characters.

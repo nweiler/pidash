@@ -21,14 +21,24 @@ if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) e
   exit 1
 fi
 
-echo "[1/5] Creating dedicated 'pidash' system user..."
+echo "[1/6] Creating dedicated 'pidash' system user (tty + video groups)..."
 if ! id -u pidash >/dev/null 2>&1; then
-  useradd --system --no-create-home --shell /usr/sbin/nologin --groups tty pidash
+  useradd --system --no-create-home --shell /usr/sbin/nologin --groups tty,video pidash
 else
-  usermod -aG tty pidash
+  usermod -aG tty,video pidash
 fi
 
-echo "[2/5] Installing application files to ${INSTALL_DIR}..."
+echo "[2/6] Checking Pillow & clean sans-serif fonts for TrueType /dev/fb0 rendering..."
+if ! python3 -c 'import PIL' >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1; then
+    apt-get update -qq
+    apt-get install -y -qq python3-pil fonts-liberation || true
+  else
+    echo "  Note: python3-pil not found; pidash will fall back to curses mode."
+  fi
+fi
+
+echo "[3/6] Installing application files to ${INSTALL_DIR}..."
 mkdir -p "${INSTALL_DIR}" "${CONFIG_DIR}" "${CACHE_DIR}"
 rm -rf "${INSTALL_DIR}/pidash"
 cp -r "${REPO_DIR}/pidash" "${INSTALL_DIR}/pidash"
@@ -38,7 +48,7 @@ chown -R root:root "${INSTALL_DIR}"
 chown -R pidash:tty "${CACHE_DIR}"
 chmod 750 "${CACHE_DIR}"
 
-echo "[3/5] Setting up ${CONFIG_DIR}/config.toml..."
+echo "[4/6] Setting up ${CONFIG_DIR}/config.toml..."
 if [[ ! -f "${CONFIG_DIR}/config.toml" ]]; then
   sed 's|cache_dir = "~/.cache/pidash"|cache_dir = "/var/cache/pidash"|' \
     "${REPO_DIR}/config.example.toml" > "${CONFIG_DIR}/config.toml"
@@ -49,14 +59,14 @@ else
   echo "  Keeping existing ${CONFIG_DIR}/config.toml."
 fi
 
-echo "[4/5] Installing systemd unit for multi-user.target on tty1..."
+echo "[5/6] Installing systemd unit for multi-user.target on tty1..."
 cp "${REPO_DIR}/deploy/pidash.service" /etc/systemd/system/pidash.service
 systemctl daemon-reload
 systemctl set-default multi-user.target
 systemctl disable getty@tty1.service || true
 systemctl enable pidash.service
 
-echo "[5/5] Verifying configuration..."
+echo "[6/6] Verifying configuration..."
 python3 -c "import sys; sys.path.insert(0, '${INSTALL_DIR}'); from pidash.cli import main; raise SystemExit(main(['--check-config', '--config', '${CONFIG_DIR}/config.toml']))"
 
 cat <<'EOF'

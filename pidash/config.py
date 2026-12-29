@@ -17,6 +17,7 @@ except ModuleNotFoundError:  # pragma: no cover
 VALID_COLORS = ("cyan", "green", "yellow", "magenta", "blue", "red", "white")
 VALID_THEMES = ("default", "amber", "phosphor", "crimson", "mono")
 VALID_LAYOUTS = ("dashboard", "bedroom")
+VALID_RENDERERS = ("auto", "fb", "curses")
 VALID_CLOCK_STYLES = ("sleek", "block", "compact")
 VALID_BORDER_STYLES = ("minimal", "rounded", "box")
 
@@ -28,6 +29,10 @@ class DisplayConfig:
     date_format: str = "%A, %B %-d, %Y"
     theme: str = "default"
     layout: str = "dashboard"
+    renderer: str = "auto"  # "auto" (fb on /dev/tty* if /dev/fb0 available, else curses), "fb", or "curses"
+    fb_device: str = "/dev/fb0"
+    font_regular: str = ""
+    font_bold: str = ""
     clock_style: str = "sleek"
     border_style: str = "minimal"
     ascii_only: bool = False
@@ -145,6 +150,9 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
     layout = str(disp_raw.get("layout", "dashboard")).lower()
     if layout not in VALID_LAYOUTS:
         layout = "dashboard"
+    renderer = str(disp_raw.get("renderer", "auto")).lower()
+    if renderer not in VALID_RENDERERS:
+        renderer = "auto"
     clock_style = str(disp_raw.get("clock_style", "sleek")).lower()
     if clock_style not in VALID_CLOCK_STYLES:
         clock_style = "sleek"
@@ -160,6 +168,10 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
         date_format=str(disp_raw.get("date_format", "%A, %B %-d, %Y")),
         theme=theme,
         layout=layout,
+        renderer=renderer,
+        fb_device=str(disp_raw.get("fb_device", "/dev/fb0")),
+        font_regular=str(disp_raw.get("font_regular", "")),
+        font_bold=str(disp_raw.get("font_bold", "")),
         clock_style=clock_style,
         border_style=border_style,
         ascii_only=bool(disp_raw.get("ascii_only", False)),

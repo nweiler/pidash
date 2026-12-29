@@ -6,9 +6,23 @@ import argparse
 import dataclasses
 import sys
 from datetime import datetime
+from pathlib import Path
 
 from . import __version__
-from .config import VALID_BORDER_STYLES, VALID_CLOCK_STYLES, VALID_LAYOUTS, VALID_THEMES, load_config
+from .config import (
+    VALID_BORDER_STYLES,
+    VALID_CLOCK_STYLES,
+    VALID_LAYOUTS,
+    VALID_RENDERERS,
+    VALID_THEMES,
+    load_config,
+)
+from .fb import (
+    HAS_PIL,
+    FramebufferRunner,
+    can_use_framebuffer,
+    render_framebuffer_image,
+)
 from .ical import fetch_calendars, make_demo_calendar
 from .models import resolve_timezone
 from .state import DashboardState
@@ -19,27 +33,87 @@ from .weather import fetch_weather, make_demo_weather
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pidash",
-        description="Lightweight curses wall dashboard for Raspberry Pi OS Lite (multi-user.target).",
+        description="Lightweight wall & bedroom dashboard for Raspberry Pi OS Lite (multi-user.target).",
     )
     parser.add_argument("-c", "--config", metavar="PATH", help="Path to TOML or JSON configuration file")
     parser.add_argument("--demo", action="store_true", help="Run with built-in sample weather and calendar data")
     parser.add_argument("--kiosk", action="store_true", help="Kiosk mode: disable 'q' exit key (use SIGTERM/Ctrl+C)")
-    parser.add_argument("--ascii", action="store_true", help="Use pure ASCII characters instead of Unicode box drawing")
+    parser.add_argument("--ascii", action="store_true", help="Use pure ASCII characters in curses mode")
     parser.add_argument("--theme", choices=VALID_THEMES, help="Override color theme")
     parser.add_argument("--layout", choices=VALID_LAYOUTS, help="Layout mode: 'dashboard' or 'bedroom' (clock + weather only)")
     parser.add_argument("--bedroom", action="store_true", help="Shortcut for --layout bedroom (huge clock + huge weather, no calendar)")
-    parser.add_argument("--clock-style", choices=VALID_CLOCK_STYLES, help="Override clock digit style (sleek/block/compact)")
-    parser.add_argument("--border-style", choices=VALID_BORDER_STYLES, help="Override layout frame style (minimal/rounded/box)")
+    parser.add_argument(
+        "--renderer",
+        choices=VALID_RENDERERS,
+        help="Display backend: 'auto' (TrueType /dev/fb0 on console, curses over SSH), 'fb', or 'curses'",
+    )
+    parser.add_argument("--fb-device", metavar="PATH", help="Linux framebuffer device path (default: /dev/fb0)")
+    parser.add_argument("--clock-style", choices=VALID_CLOCK_STYLES, help="Override curses clock digit style (sleek/block/compact)")
+    parser.add_argument("--border-style", choices=VALID_BORDER_STYLES, help="Override curses frame style (minimal/rounded/box)")
     parser.add_argument("--check-config", action="store_true", help="Validate config and print summary, then exit")
     parser.add_argument(
         "--render-once",
         action="store_true",
-        help="Render a single non-interactive frame to stdout (useful for SSH previews or testing)",
+        help="Render a single non-interactive curses frame to stdout (useful for SSH previews or testing)",
     )
+    parser.add_argument(
+        "--output-png",
+        metavar="PATH",
+        help="Render a single TrueType framebuffer frame to a PNG file and exit",
+    )
+    parser.add_argument("--fb-size", default="1920x1080", help="Resolution WxH for --output-png (default: 1920x1080)")
     parser.add_argument("--cols", type=int, default=120, help="Width in columns for --render-once (default: 120)")
     parser.add_argument("--rows", type=int, default=33, help="Height in rows for --render-once (default: 33)")
     parser.add_argument("--version", action="version", version=f"pidash {__version__}")
     return parser
+
+
+def _parse_fb_size(spec: str) -> tuple[int, int]:
+    try:
+        w_s, h_s = spec.lower().split("x", 1)
+        w, h = int(w_s), int(h_s)
+        if w >= 320 and h >= 200:
+            return w, h
+    except ValueError:
+        pass
+    raise ValueError(f"Invalid --fb-size {spec!r}; expected WxH like 1920x1080")
+
+
+def _load_snapshot_once(config, tz, demo: bool, now: datetime) -> DashboardState:
+    want_cal = config.calendar.enabled and config.display.layout != "bedroom"
+    if demo:
+        wx = make_demo_weather(tz, units=config.weather.units, location_name=config.weather.location_name)
+        cal = make_demo_calendar(tz) if want_cal else None
+        return DashboardState(wx, cal, None, None, False, False)
+
+    wx, wx_err = None, None
+    cal, cal_err = None, None
+    if config.weather.enabled:
+        try:
+            wx = fetch_weather(config.weather, tz, config.cache_dir)
+            wx_err = wx.error
+        except Exception as exc:
+            wx_err = str(exc)
+    if want_cal and config.calendar.feeds:
+        try:
+            cal = fetch_calendars(config.calendar, tz, config.cache_dir, now=now)
+            cal_err = "; ".join(cal.errors) if cal.errors else None
+        except Exception as exc:
+            cal_err = str(exc)
+    return DashboardState(wx, cal, wx_err, cal_err, False, False)
+
+
+def _resolve_renderer(requested: str, fb_device: str) -> str:
+    if requested == "curses":
+        return "curses"
+    if requested == "fb":
+        if not HAS_PIL:
+            raise RuntimeError("Framebuffer renderer requires Pillow (install via: sudo apt-get install python3-pil)")
+        return "fb"
+    # "auto": use TrueType framebuffer when on a real Linux console with writable /dev/fb0
+    if can_use_framebuffer(fb_device, require_linux_console=True):
+        return "fb"
+    return "curses"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -59,6 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     display = dataclasses.replace(
         config.display,
         layout=chosen_layout,
+        renderer=args.renderer if args.renderer else config.display.renderer,
+        fb_device=args.fb_device if args.fb_device else config.display.fb_device,
         show_status_bar=show_status_bar,
         kiosk_mode=True if args.kiosk else config.display.kiosk_mode,
         ascii_only=True if args.ascii else config.display.ascii_only,
@@ -70,13 +146,14 @@ def main(argv: list[str] | None = None) -> int:
     tz = resolve_timezone(config.timezone)
 
     if args.check_config:
+        fb_ready = can_use_framebuffer(config.display.fb_device, require_linux_console=False)
         print(f"pidash {__version__}")
         print(f"Config file : {config_path or '(none — using defaults)'}")
         print(f"Timezone    : {config.timezone} -> {tz}")
         print(
-            f"Display     : layout={config.display.layout}, theme={config.display.theme}, "
-            f"clock={config.display.clock_style}, border={config.display.border_style}, "
-            f"ascii_only={config.display.ascii_only}, kiosk={config.display.kiosk_mode}"
+            f"Display     : layout={config.display.layout}, renderer={config.display.renderer} "
+            f"(pil={HAS_PIL}, fb_writable={fb_ready}), theme={config.display.theme}, "
+            f"kiosk={config.display.kiosk_mode}"
         )
         print(
             f"Weather     : enabled={config.weather.enabled}, location={config.weather.location_name!r}, "
@@ -90,36 +167,33 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  - {feed.name} ({feed.color}): {feed.url}")
         return 0
 
+    if args.output_png:
+        try:
+            fb_w, fb_h = _parse_fb_size(args.fb_size)
+        except ValueError as exc:
+            print(f"pidash: {exc}", file=sys.stderr)
+            return 2
+        now = datetime.now(tz)
+        state = _load_snapshot_once(config, tz, demo=args.demo, now=now)
+        ui_state = UIRuntimeState(
+            theme=config.display.theme,
+            layout=config.display.layout,
+            clock_style=config.display.clock_style,
+            border_style=config.display.border_style,
+            show_status_bar=False,
+            demo=args.demo,
+            config_path=config_path,
+        )
+        img = render_framebuffer_image(fb_w, fb_h, state, config, now, ui_state)
+        out_path = Path(args.output_png).expanduser()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        img.save(out_path, format="PNG", optimize=True)
+        print(f"Rendered {fb_w}x{fb_h} framebuffer preview to {out_path}")
+        return 0
+
     if args.render_once:
         now = datetime.now(tz)
-        want_cal = config.calendar.enabled and config.display.layout != "bedroom"
-        if args.demo:
-            wx = make_demo_weather(tz, units=config.weather.units, location_name=config.weather.location_name)
-            cal = make_demo_calendar(tz) if want_cal else None
-            wx_err, cal_err = None, None
-        else:
-            wx, wx_err = None, None
-            cal, cal_err = None, None
-            if config.weather.enabled:
-                try:
-                    wx = fetch_weather(config.weather, tz, config.cache_dir)
-                    wx_err = wx.error
-                except Exception as exc:
-                    wx_err = str(exc)
-            if want_cal and config.calendar.feeds:
-                try:
-                    cal = fetch_calendars(config.calendar, tz, config.cache_dir, now=now)
-                    cal_err = "; ".join(cal.errors) if cal.errors else None
-                except Exception as exc:
-                    cal_err = str(exc)
-        state = DashboardState(
-            weather=wx,
-            calendar=cal,
-            weather_error=wx_err,
-            calendar_error=cal_err,
-            refreshing_weather=False,
-            refreshing_calendar=False,
-        )
+        state = _load_snapshot_once(config, tz, demo=args.demo, now=now)
         ui_state = UIRuntimeState(
             theme=config.display.theme,
             layout=config.display.layout,
@@ -134,6 +208,15 @@ def main(argv: list[str] | None = None) -> int:
         print(canvas.to_string())
         return 0
 
-    runner = DashboardRunner(config=config, tz=tz, demo=args.demo, config_path=config_path)
+    try:
+        active_renderer = _resolve_renderer(config.display.renderer, config.display.fb_device)
+    except RuntimeError as exc:
+        print(f"pidash: {exc}", file=sys.stderr)
+        return 2
+
+    if active_renderer == "fb":
+        runner = FramebufferRunner(config=config, tz=tz, demo=args.demo, config_path=config_path)
+    else:
+        runner = DashboardRunner(config=config, tz=tz, demo=args.demo, config_path=config_path)
     runner.run()
     return 0

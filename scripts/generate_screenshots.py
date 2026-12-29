@@ -14,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 from pidash.config import AppConfig, CalendarConfig, CalendarFeedConfig, DisplayConfig, WeatherConfig
+from pidash.fb import render_framebuffer_image
 from pidash.models import (
     CalendarEvent,
     CalendarSnapshot,
@@ -833,6 +834,132 @@ def generate_all() -> None:
         render_dashboard(canvas, state, cfg, now, ui_state)
         out_path = OUT_DIR / spec["filename"]
         render_canvas_to_png(canvas, out_path, theme=spec["theme"], dimmed=spec["dimmed"], caption=spec["caption"])
+        print(f"Wrote {out_path.relative_to(REPO_ROOT)} ({out_path.stat().st_size // 1024} KB)")
+
+    # TrueType 1920x1080 Linux Framebuffer (/dev/fb0) showcase screenshots
+    fb_specs = [
+        {
+            "filename": "fb-dashboard-default.png",
+            "now": datetime(2026, 12, 27, 11, 42, tzinfo=TZ),
+            "theme": "default",
+            "layout": "dashboard",
+            "clock_24h": False,
+            "dimmed": False,
+            "units": "imperial",
+            "location": "Seattle, WA",
+            "code": 2,
+            "temp": 52.0,
+            "feels": 49.0,
+            "humidity": 64,
+            "wind": 7.0,
+            "is_day": True,
+        },
+        {
+            "filename": "fb-dashboard-amber.png",
+            "now": datetime(2026, 12, 27, 19, 15, tzinfo=TZ),
+            "theme": "amber",
+            "layout": "dashboard",
+            "clock_24h": False,
+            "dimmed": False,
+            "units": "imperial",
+            "location": "Portland, OR",
+            "code": 0,
+            "temp": 48.0,
+            "feels": 45.0,
+            "humidity": 58,
+            "wind": 5.0,
+            "is_day": True,
+        },
+        {
+            "filename": "fb-bedroom-default.png",
+            "now": datetime(2026, 12, 29, 6, 42, tzinfo=TZ),
+            "theme": "default",
+            "layout": "bedroom",
+            "clock_24h": False,
+            "dimmed": False,
+            "units": "imperial",
+            "location": "Seattle, WA",
+            "code": 2,
+            "temp": 47.0,
+            "feels": 44.0,
+            "humidity": 71,
+            "wind": 5.0,
+            "is_day": True,
+        },
+        {
+            "filename": "fb-bedroom-crimson.png",
+            "now": datetime(2026, 12, 29, 23, 18, tzinfo=TZ),
+            "theme": "crimson",
+            "layout": "bedroom",
+            "clock_24h": False,
+            "dimmed": False,
+            "units": "imperial",
+            "location": "Seattle, WA",
+            "code": 0,
+            "temp": 41.0,
+            "feels": 38.0,
+            "humidity": 74,
+            "wind": 4.0,
+            "is_day": False,
+        },
+    ]
+
+    for spec in fb_specs:
+        now = spec["now"]
+        layout = spec["layout"]
+        cfg = AppConfig(
+            timezone="America/Los_Angeles",
+            display=DisplayConfig(
+                clock_24h=spec["clock_24h"],
+                theme=spec["theme"],
+                layout=layout,
+                renderer="fb",
+            ),
+            weather=WeatherConfig(
+                location_name=spec["location"],
+                units=spec["units"],
+            ),
+            calendar=CalendarConfig(
+                enabled=layout != "bedroom",
+                days_ahead=10,
+                feeds=(
+                    CalendarFeedConfig("Personal", "https://example.com/personal.ics", "cyan"),
+                    CalendarFeedConfig("Family", "https://example.com/family.ics", "green"),
+                    CalendarFeedConfig("Work", "https://example.com/work.ics", "yellow"),
+                    CalendarFeedConfig("Home", "https://example.com/home.ics", "magenta"),
+                ),
+            ),
+        )
+        state = DashboardState(
+            weather=_sample_weather(
+                now=now,
+                location=spec["location"],
+                code=spec["code"],
+                temp=spec["temp"],
+                feels=spec["feels"],
+                humidity=spec["humidity"],
+                wind=spec["wind"],
+                is_day=spec["is_day"],
+                units=spec["units"],
+            ),
+            calendar=_sample_calendar(now) if layout != "bedroom" else None,
+            weather_error=None,
+            calendar_error=None,
+            refreshing_weather=False,
+            refreshing_calendar=False,
+        )
+        ui_state = UIRuntimeState(
+            theme=spec["theme"],
+            layout=layout,
+            dim_override=True if spec["dimmed"] else None,
+            show_status_bar=False,
+            demo=False,
+        )
+        img = render_framebuffer_image(1920, 1080, state, cfg, now, ui_state)
+        # Save clean 1440x810 preview for crisp GitHub README rendering and compact file size
+        preview = img.resize((1440, 810), Image.Resampling.LANCZOS)
+        out_path = OUT_DIR / spec["filename"]
+        preview.save(out_path, format="PNG", optimize=True)
         print(f"Wrote {out_path.relative_to(REPO_ROOT)} ({out_path.stat().st_size // 1024} KB)")
 
 

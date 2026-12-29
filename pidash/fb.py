@@ -1,0 +1,1524 @@
+"""TrueType Linux framebuffer (/dev/fb0) renderer for pidash.
+
+Renders a modern, anti-aliased home display (both Full Wall Dashboard and
+Bedroom Bedside modes) directly to /dev/fb0 inside multi-user.target — no
+X11, no Wayland, and no browser required.
+"""
+
+from __future__ import annotations
+
+import array
+import fcntl
+import mmap
+import os
+import select
+import signal
+import struct
+import sys
+import termios
+import time
+import tty
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, tzinfo
+from pathlib import Path
+
+from .config import VALID_LAYOUTS, VALID_THEMES, AppConfig
+from .models import CalendarEvent, WeatherSnapshot
+from .state import DashboardState, DashboardStore
+from .ui import (
+    UIRuntimeState,
+    _find_up_next,
+    _format_countdown,
+    _format_duration_short,
+    _format_time_short,
+    _group_events_by_day,
+    _safe_strftime,
+    is_in_dim_window,
+)
+from .weather import describe_wmo, wmo_icon_kind
+
+try:
+    from PIL import Image, ImageDraw, ImageFont
+
+    HAS_PIL = True
+except ImportError:  # pragma: no cover
+    HAS_PIL = False
+    Image = None  # type: ignore[assignment]
+    ImageDraw = None  # type: ignore[assignment]
+    ImageFont = None  # type: ignore[assignment]
+
+
+FBIOGET_VSCREENINFO = 0x4600
+FBIOGET_FSCREENINFO = 0x4602
+
+
+@dataclass(frozen=True)
+class FramebufferInfo:
+    width: int
+    height: int
+    bpp: int
+    stride: int
+    red_offset: int = 16
+    green_offset: int = 8
+    blue_offset: int = 0
+
+
+def probe_framebuffer(fb_device: str = "/dev/fb0") -> FramebufferInfo:
+    """Inspect Linux framebuffer resolution, bit depth, stride, and channel offsets."""
+    fb_name = Path(fb_device).name
+    width, height, bpp, stride = 0, 0, 32, 0
+    red_off, green_off, blue_off = 16, 8, 0
+
+    try:
+        with open(fb_device, "rb") as fh:
+            vinfo = bytearray(160)
+            fcntl.ioctl(fh.fileno(), FBIOGET_VSCREENINFO, vinfo)
+            # struct fb_var_screeninfo: xres, yres, xres_virt, yres_virt, xoff, yoff, bpp
+            xres, yres, _xv, _yv, _xo, _yo, bits = struct.unpack_from("7I", vinfo, 0)
+            # fb_bitfield red (offset 32), green (44), blue (56) — each is 3x uint32 (offset, length, msb_right)
+            r_off, _r_len, _r_msb = struct.unpack_from("3I", vinfo, 32)
+            g_off, _g_len, _g_msb = struct.unpack_from("3I", vinfo, 44)
+            b_off, _b_len, _b_msb = struct.unpack_from("3I", vinfo, 56)
+            width, height, bpp = int(xres), int(yres), int(bits)
+            red_off, green_off, blue_off = int(r_off), int(g_off), int(b_off)
+
+            finfo = bytearray(80)
+            fcntl.ioctl(fh.fileno(), FBIOGET_FSCREENINFO, finfo)
+            # struct fb_fix_screeninfo: id[16], smem_start(L), smem_len(I), type(I), type_aux(I), visual(I),
+            # xpanstep(H), ypanstep(H), ywrapstep(H), pad(2), line_length(I)
+            long_sz = struct.calcsize("L")
+            line_len_off = 16 + long_sz + 16 + 8  # 64-bit: 48; 32-bit: 44
+            # Align to 4 bytes after 3x uint16 (6 bytes) -> +2 padding on 64-bit and 32-bit
+            (line_len,) = struct.unpack_from("I", finfo, line_len_off)
+            stride = int(line_len)
+    except OSError:
+        # Fallback to sysfs if ioctl is unavailable
+        sys_dir = Path("/sys/class/graphics") / fb_name
+        try:
+            vs = (sys_dir / "virtual_size").read_text().strip()
+            w_s, h_s = vs.split(",", 1)
+            width, height = int(w_s), int(h_s)
+        except OSError:
+            width, height = 1920, 1080
+        try:
+            bpp = int((sys_dir / "bits_per_pixel").read_text().strip())
+        except OSError:
+            bpp = 32
+        try:
+            stride = int((sys_dir / "stride").read_text().strip())
+        except OSError:
+            stride = width * (bpp // 8)
+
+    if width <= 0 or height <= 0:
+        width, height = 1920, 1080
+    if bpp not in (16, 24, 32):
+        bpp = 32
+    min_stride = width * (bpp // 8)
+    if stride < min_stride:
+        stride = min_stride
+    return FramebufferInfo(
+        width=width,
+        height=height,
+        bpp=bpp,
+        stride=stride,
+        red_offset=red_off,
+        green_offset=green_off,
+        blue_offset=blue_off,
+    )
+
+
+def can_use_framebuffer(fb_device: str = "/dev/fb0", require_linux_console: bool = True) -> bool:
+    """Return True if Pillow is available and fb_device can be opened for writing."""
+    if not HAS_PIL:
+        return False
+    if not Path(fb_device).exists() or not os.access(fb_device, os.W_OK):
+        return False
+    if require_linux_console:
+        if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
+            return False
+        term = os.environ.get("TERM", "")
+        try:
+            tty_name = os.ttyname(sys.stdout.fileno())
+        except OSError:
+            tty_name = ""
+        if not (tty_name.startswith("/dev/tty") and not tty_name.startswith("/dev/ttyS")) and term != "linux":
+            return False
+    return True
+
+
+def encode_image_for_fb(img: "Image.Image", info: FramebufferInfo) -> bytes:
+    """Convert an RGB PIL Image into raw bytes matching the framebuffer pixel format & stride."""
+    if img.size != (info.width, info.height):
+        img = img.resize((info.width, info.height), Image.Resampling.LANCZOS)
+    if img.mode != "RGB":
+        img = img.convert("RGB")
+
+    bytes_per_pixel = info.bpp // 8
+    row_bytes = info.width * bytes_per_pixel
+
+    if info.bpp == 32:
+        mode = "RGBX" if info.red_offset == 0 else "BGRX"
+        raw = img.tobytes("raw", mode)
+    elif info.bpp == 24:
+        mode = "RGB" if info.red_offset == 0 else "BGR"
+        raw = img.tobytes("raw", mode)
+    elif info.bpp == 16:
+        # Pack RGB888 -> little-endian RGB565
+        rgb = img.tobytes()
+        pixels = array.array("H")
+        pixels.fromlist(
+            [
+                ((rgb[i] & 0xF8) << 8) | ((rgb[i + 1] & 0xFC) << 3) | (rgb[i + 2] >> 3)
+                for i in range(0, len(rgb), 3)
+            ]
+        )
+        if sys.byteorder != "little":  # pragma: no cover
+            pixels.byteswap()
+        raw = pixels.tobytes()
+    else:  # pragma: no cover
+        raise ValueError(f"Unsupported framebuffer bpp: {info.bpp}")
+
+    if info.stride == row_bytes:
+        return raw
+
+    pad = b"\x00" * (info.stride - row_bytes)
+    out = bytearray(info.stride * info.height)
+    mv = memoryview(raw)
+    for y in range(info.height):
+        src_start = y * row_bytes
+        dst_start = y * info.stride
+        out[dst_start : dst_start + row_bytes] = mv[src_start : src_start + row_bytes]
+        if pad:
+            out[dst_start + row_bytes : dst_start + info.stride] = pad
+    return bytes(out)
+
+
+def write_frame_to_fb(fb_device: str, raw_bytes: bytes) -> None:
+    """Blit raw encoded bytes directly into /dev/fb0 via mmap (with pwrite fallback)."""
+    fd = os.open(fb_device, os.O_RDWR)
+    try:
+        try:
+            with mmap.mmap(fd, len(raw_bytes), mmap.MAP_SHARED, mmap.PROT_WRITE) as mm:
+                mm.seek(0)
+                mm.write(raw_bytes)
+        except OSError:
+            os.pwrite(fd, raw_bytes, 0)
+    finally:
+        os.close(fd)
+
+
+# --- Font Discovery ---
+
+_REGULAR_FONT_CANDIDATES = (
+    "/usr/share/fonts/truetype/inter/Inter-Regular.ttf",
+    "/usr/share/fonts/opentype/inter/Inter-Regular.otf",
+    "/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Regular.ttf",
+    "/usr/share/fonts/truetype/roboto/Roboto-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+    "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+)
+
+_BOLD_FONT_CANDIDATES = (
+    "/usr/share/fonts/truetype/inter/Inter-SemiBold.ttf",
+    "/usr/share/fonts/truetype/inter/Inter-Bold.ttf",
+    "/usr/share/fonts/opentype/inter/Inter-Bold.otf",
+    "/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Bold.ttf",
+    "/usr/share/fonts/truetype/roboto/Roboto-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+    "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+    "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+)
+
+
+def find_font_pair(custom_regular: str = "", custom_bold: str = "") -> tuple[str | None, str | None]:
+    """Locate the cleanest available sans-serif Regular & Bold TrueType fonts."""
+    reg: str | None = None
+    bold: str | None = None
+    if custom_regular and Path(custom_regular).expanduser().is_file():
+        reg = str(Path(custom_regular).expanduser())
+    else:
+        for cand in _REGULAR_FONT_CANDIDATES:
+            if Path(cand).is_file():
+                reg = cand
+                break
+    if custom_bold and Path(custom_bold).expanduser().is_file():
+        bold = str(Path(custom_bold).expanduser())
+    else:
+        for cand in _BOLD_FONT_CANDIDATES:
+            if Path(cand).is_file():
+                bold = cand
+                break
+    return reg, bold or reg
+
+
+def _make_font(path: str | None, size: int) -> "ImageFont.FreeTypeFont | ImageFont.ImageFont":
+    if path:
+        try:
+            return ImageFont.truetype(path, max(8, size))
+        except OSError:
+            pass
+    return ImageFont.load_default()
+
+
+# --- Color Palettes (Warm, Home-Friendly, Low-Glare) ---
+
+@dataclass(frozen=True)
+class FBPalette:
+    bg: tuple[int, int, int]
+    card: tuple[int, int, int]
+    card_border: tuple[int, int, int]
+    row_highlight: tuple[int, int, int]
+    divider: tuple[int, int, int]
+    text_primary: tuple[int, int, int]
+    text_secondary: tuple[int, int, int]
+    text_muted: tuple[int, int, int]
+    text_past: tuple[int, int, int]
+    accent: tuple[int, int, int]
+    temp: tuple[int, int, int]
+    sun: tuple[int, int, int]
+    sun_glow: tuple[int, int, int]
+    cloud: tuple[int, int, int]
+    cloud_shadow: tuple[int, int, int]
+    rain: tuple[int, int, int]
+    bar_track: tuple[int, int, int]
+    bar_cool: tuple[int, int, int]
+    bar_warm: tuple[int, int, int]
+    warn: tuple[int, int, int]
+    cal_colors: dict[str, tuple[tuple[int, int, int], tuple[int, int, int]]]  # color -> (fg, pill_bg)
+
+
+def _scale_rgb(rgb: tuple[int, int, int], factor: float) -> tuple[int, int, int]:
+    return (
+        max(0, min(255, int(round(rgb[0] * factor)))),
+        max(0, min(255, int(round(rgb[1] * factor)))),
+        max(0, min(255, int(round(rgb[2] * factor)))),
+    )
+
+
+def get_fb_palette(theme: str, dimmed: bool) -> FBPalette:
+    f = 0.56 if dimmed else 1.0
+
+    if theme == "crimson":
+        # Pure deep obsidian + warm sleep-safe crimson (zero blue light)
+        return FBPalette(
+            bg=(9, 5, 6),
+            card=(18, 9, 11),
+            card_border=(46, 20, 23),
+            row_highlight=(32, 13, 16),
+            divider=(44, 19, 22),
+            text_primary=_scale_rgb((228, 78, 72), f),
+            text_secondary=_scale_rgb((184, 62, 58), f),
+            text_muted=_scale_rgb((128, 46, 44), f),
+            text_past=_scale_rgb((82, 30, 30), f),
+            accent=_scale_rgb((238, 96, 82), f),
+            temp=_scale_rgb((238, 108, 86), f),
+            sun=_scale_rgb((236, 104, 78), f),
+            sun_glow=_scale_rgb((92, 32, 28), f),
+            cloud=_scale_rgb((168, 58, 56), f),
+            cloud_shadow=_scale_rgb((118, 40, 40), f),
+            rain=_scale_rgb((204, 74, 70), f),
+            bar_track=(38, 17, 19),
+            bar_cool=_scale_rgb((176, 56, 54), f),
+            bar_warm=_scale_rgb((236, 108, 82), f),
+            warn=_scale_rgb((242, 132, 86), f),
+            cal_colors={
+                "cyan": (_scale_rgb((228, 86, 78), f), (38, 16, 18)),
+                "green": (_scale_rgb((206, 74, 68), f), (34, 15, 17)),
+                "yellow": (_scale_rgb((238, 114, 84), f), (42, 20, 18)),
+                "magenta": (_scale_rgb((214, 72, 82), f), (36, 15, 20)),
+                "blue": (_scale_rgb((184, 64, 64), f), (32, 14, 16)),
+                "red": (_scale_rgb((242, 82, 74), f), (44, 16, 18)),
+                "white": (_scale_rgb((216, 82, 78), f), (36, 16, 18)),
+            },
+        )
+
+    if theme == "amber":
+        # Warm candlelight espresso — cozy living room / bedside aesthetic
+        return FBPalette(
+            bg=(15, 12, 9),
+            card=(25, 20, 15),
+            card_border=(52, 41, 30),
+            row_highlight=(40, 31, 22),
+            divider=(50, 39, 28),
+            text_primary=_scale_rgb((248, 224, 182), f),
+            text_secondary=_scale_rgb((218, 178, 122), f),
+            text_muted=_scale_rgb((148, 116, 76), f),
+            text_past=_scale_rgb((96, 76, 52), f),
+            accent=_scale_rgb((248, 188, 78), f),
+            temp=_scale_rgb((252, 198, 88), f),
+            sun=_scale_rgb((252, 196, 76), f),
+            sun_glow=_scale_rgb((96, 70, 28), f),
+            cloud=_scale_rgb((224, 198, 160), f),
+            cloud_shadow=_scale_rgb((168, 144, 112), f),
+            rain=_scale_rgb((224, 164, 88), f),
+            bar_track=(44, 35, 25),
+            bar_cool=_scale_rgb((196, 142, 74), f),
+            bar_warm=_scale_rgb((252, 192, 78), f),
+            warn=_scale_rgb((246, 122, 92), f),
+            cal_colors={
+                "cyan": (_scale_rgb((248, 196, 98), f), (48, 36, 22)),
+                "green": (_scale_rgb((206, 188, 112), f), (42, 36, 22)),
+                "yellow": (_scale_rgb((252, 204, 88), f), (50, 38, 20)),
+                "magenta": (_scale_rgb((238, 168, 134), f), (46, 32, 24)),
+                "blue": (_scale_rgb((216, 174, 116), f), (42, 34, 24)),
+                "red": (_scale_rgb((246, 124, 98), f), (50, 28, 24)),
+                "white": (_scale_rgb((244, 222, 186), f), (44, 36, 28)),
+            },
+        )
+
+    if theme == "phosphor":
+        return FBPalette(
+            bg=(10, 15, 12),
+            card=(17, 25, 20),
+            card_border=(36, 56, 44),
+            row_highlight=(24, 40, 30),
+            divider=(34, 52, 40),
+            text_primary=_scale_rgb((216, 246, 224), f),
+            text_secondary=_scale_rgb((134, 214, 160), f),
+            text_muted=_scale_rgb((78, 136, 98), f),
+            text_past=_scale_rgb((52, 92, 68), f),
+            accent=_scale_rgb((98, 232, 146), f),
+            temp=_scale_rgb((164, 238, 132), f),
+            sun=_scale_rgb((214, 236, 114), f),
+            sun_glow=_scale_rgb((58, 78, 38), f),
+            cloud=_scale_rgb((186, 226, 200), f),
+            cloud_shadow=_scale_rgb((128, 168, 144), f),
+            rain=_scale_rgb((98, 228, 156), f),
+            bar_track=(28, 44, 34),
+            bar_cool=_scale_rgb((76, 184, 118), f),
+            bar_warm=_scale_rgb((176, 238, 122), f),
+            warn=_scale_rgb((232, 206, 96), f),
+            cal_colors={
+                "cyan": (_scale_rgb((108, 232, 164), f), (24, 48, 34)),
+                "green": (_scale_rgb((142, 224, 134), f), (26, 46, 28)),
+                "yellow": (_scale_rgb((212, 230, 114), f), (42, 46, 24)),
+                "magenta": (_scale_rgb((186, 238, 210), f), (30, 46, 38)),
+                "blue": (_scale_rgb((112, 210, 178), f), (24, 44, 38)),
+                "red": (_scale_rgb((238, 124, 112), f), (46, 26, 26)),
+                "white": (_scale_rgb((214, 244, 224), f), (30, 44, 34)),
+            },
+        )
+
+    if theme == "mono":
+        return FBPalette(
+            bg=(12, 13, 15),
+            card=(22, 24, 28),
+            card_border=(44, 48, 54),
+            row_highlight=(34, 37, 44),
+            divider=(42, 46, 52),
+            text_primary=_scale_rgb((242, 244, 248), f),
+            text_secondary=_scale_rgb((196, 200, 208), f),
+            text_muted=_scale_rgb((128, 134, 144), f),
+            text_past=_scale_rgb((80, 84, 92), f),
+            accent=_scale_rgb((242, 244, 248), f),
+            temp=_scale_rgb((242, 244, 248), f),
+            sun=_scale_rgb((236, 238, 242), f),
+            sun_glow=_scale_rgb((66, 70, 78), f),
+            cloud=_scale_rgb((206, 210, 218), f),
+            cloud_shadow=_scale_rgb((148, 154, 164), f),
+            rain=_scale_rgb((184, 190, 200), f),
+            bar_track=(38, 41, 48),
+            bar_cool=_scale_rgb((156, 162, 172), f),
+            bar_warm=_scale_rgb((232, 236, 242), f),
+            warn=_scale_rgb((232, 232, 232), f),
+            cal_colors={
+                k: (_scale_rgb((214, 218, 224), f), (36, 39, 46))
+                for k in ("cyan", "green", "yellow", "magenta", "blue", "red", "white")
+            },
+        )
+
+    # Default: Warm Midnight Slate (modern Nest Hub / Apple StandBy / DAKboard feel)
+    return FBPalette(
+        bg=(13, 16, 23),
+        card=(21, 26, 36),
+        card_border=(36, 44, 60),
+        row_highlight=(28, 39, 56),
+        divider=(35, 43, 58),
+        text_primary=_scale_rgb((244, 247, 252), f),
+        text_secondary=_scale_rgb((196, 206, 222), f),
+        text_muted=_scale_rgb((128, 141, 164), f),
+        text_past=_scale_rgb((82, 92, 112), f),
+        accent=_scale_rgb((98, 202, 242), f),
+        temp=_scale_rgb((248, 210, 116), f),
+        sun=_scale_rgb((252, 202, 84), f),
+        sun_glow=_scale_rgb((86, 68, 32), f),
+        cloud=_scale_rgb((226, 234, 246), f),
+        cloud_shadow=_scale_rgb((164, 178, 198), f),
+        rain=_scale_rgb((98, 196, 244), f),
+        bar_track=(33, 41, 56),
+        bar_cool=_scale_rgb((94, 186, 238), f),
+        bar_warm=_scale_rgb((248, 192, 92), f),
+        warn=_scale_rgb((248, 186, 86), f),
+        cal_colors={
+            "cyan": (_scale_rgb((108, 212, 244), f), (22, 46, 58)),
+            "green": (_scale_rgb((118, 218, 156), f), (22, 48, 36)),
+            "yellow": (_scale_rgb((248, 204, 102), f), (52, 42, 22)),
+            "magenta": (_scale_rgb((208, 154, 244), f), (44, 30, 56)),
+            "blue": (_scale_rgb((126, 176, 248), f), (26, 38, 60)),
+            "red": (_scale_rgb((246, 128, 128), f), (54, 26, 30)),
+            "white": (_scale_rgb((224, 230, 240), f), (36, 42, 54)),
+        },
+    )
+
+
+# --- Smooth Anti-Aliased Vector Weather Icons ---
+
+def _draw_cloud_shape(
+    d: "ImageDraw.ImageDraw",
+    cx: float,
+    cy: float,
+    scale: float,
+    color: tuple[int, int, int, int],
+) -> None:
+    """Draw a smooth, puffy rounded cloud centered around (cx, cy)."""
+    # Base capsule
+    w = 72 * scale
+    h = 26 * scale
+    x0 = cx - w / 2
+    y0 = cy + 2 * scale
+    d.rounded_rectangle([x0, y0, x0 + w, y0 + h], radius=h / 2, fill=color)
+    # Three smooth upper puffs
+    puffs = [
+        (cx - 18 * scale, cy + 4 * scale, 18 * scale),
+        (cx + 2 * scale, cy - 6 * scale, 23 * scale),
+        (cx + 22 * scale, cy + 6 * scale, 15 * scale),
+    ]
+    for px, py, r in puffs:
+        d.ellipse([px - r, py - r, px + r, py + r], fill=color)
+
+
+def _draw_sun_shape(
+    d: "ImageDraw.ImageDraw",
+    cx: float,
+    cy: float,
+    r: float,
+    sun_rgba: tuple[int, int, int, int],
+    glow_rgba: tuple[int, int, int, int],
+    rays: bool = True,
+) -> None:
+    import math
+
+    # Soft halo ring
+    gr = r * 1.32
+    d.ellipse([cx - gr, cy - gr, cx + gr, cy + gr], fill=glow_rgba)
+    if rays:
+        ray_in = r * 1.28
+        ray_out = r * 1.72
+        rw = max(2, int(round(r * 0.22)))
+        for idx in range(8):
+            ang = idx * (math.pi / 4.0)
+            x1 = cx + math.cos(ang) * ray_in
+            y1 = cy + math.sin(ang) * ray_in
+            x2 = cx + math.cos(ang) * ray_out
+            y2 = cy + math.sin(ang) * ray_out
+            d.line([(x1, y1), (x2, y2)], fill=sun_rgba, width=rw)
+            cap = rw / 2
+            d.ellipse([x1 - cap, y1 - cap, x1 + cap, y1 + cap], fill=sun_rgba)
+            d.ellipse([x2 - cap, y2 - cap, x2 + cap, y2 + cap], fill=sun_rgba)
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=sun_rgba)
+
+
+def render_weather_icon_rgba(kind: str, size: int, pal: FBPalette) -> "Image.Image":
+    """Render a smooth 2x-supersampled anti-aliased RGBA weather icon."""
+    ss = 2
+    s = max(16, size) * ss
+    im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+
+    sun = (*pal.sun, 255)
+    glow = (*pal.sun_glow, 130)
+    cloud = (*pal.cloud, 255)
+    cloud_back = (*pal.cloud_shadow, 235)
+    rain = (*pal.rain, 255)
+    star = (*pal.text_primary, 220)
+
+    cx = s / 2.0
+    cy = s / 2.0
+    u = s / 100.0  # unit scale (100x100 virtual canvas)
+
+    if kind == "clear":
+        _draw_sun_shape(d, cx, cy, 20 * u, sun, glow, rays=True)
+
+    elif kind == "clear_night":
+        # Sculpted smooth crescent moon via alpha mask
+        moon_layer = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+        md = ImageDraw.Draw(moon_layer)
+        r = 26 * u
+        mx, my = cx - 4 * u, cy + 2 * u
+        md.ellipse([mx - r, my - r, mx + r, my + r], fill=sun)
+        # Carve out inner circle with transparent RGBA
+        cut_r = 22 * u
+        cut_x, cut_y = mx + 12 * u, my - 9 * u
+        md.ellipse([cut_x - cut_r, cut_y - cut_r, cut_x + cut_r, cut_y + cut_r], fill=(0, 0, 0, 0))
+        im.alpha_composite(moon_layer)
+        # Delicate 4-point star sparkles
+        for sx, sy, sr in ((cx + 22 * u, cy - 22 * u, 5.5 * u), (cx + 28 * u, cy + 6 * u, 3.5 * u), (cx + 12 * u, cy - 8 * u, 2.5 * u)):
+            d.polygon(
+                [(sx, sy - sr), (sx + sr * 0.32, sy - sr * 0.32), (sx + sr, sy), (sx + sr * 0.32, sy + sr * 0.32),
+                 (sx, sy + sr), (sx - sr * 0.32, sy + sr * 0.32), (sx - sr, sy), (sx - sr * 0.32, sy - sr * 0.32)],
+                fill=star,
+            )
+
+    elif kind == "partly_cloudy":
+        _draw_sun_shape(d, cx - 14 * u, cy - 12 * u, 16 * u, sun, glow, rays=True)
+        _draw_cloud_shape(d, cx + 6 * u, cy + 12 * u, u * 0.92, cloud)
+
+    elif kind == "cloudy":
+        _draw_cloud_shape(d, cx - 10 * u, cy - 8 * u, u * 0.72, cloud_back)
+        _draw_cloud_shape(d, cx + 5 * u, cy + 8 * u, u * 0.95, cloud)
+
+    elif kind == "fog":
+        _draw_cloud_shape(d, cx, cy - 10 * u, u * 0.82, cloud_back)
+        bar_h = max(3, int(round(5 * u)))
+        for row_i, (x1, x2, yy) in enumerate(((16, 78, 66), (24, 86, 78), (18, 72, 90))):
+            col = (*pal.cloud_shadow, 220 if row_i != 1 else 170)
+            d.rounded_rectangle([x1 * u, yy * u, x2 * u, yy * u + bar_h], radius=bar_h / 2, fill=col)
+
+    elif kind in ("drizzle", "rain"):
+        _draw_cloud_shape(d, cx, cy - 12 * u, u * 0.92, cloud)
+        drops = (28, 46, 64) if kind == "drizzle" else (24, 41, 58, 73)
+        lw = max(3, int(round(4.5 * u)))
+        length = 12 * u if kind == "drizzle" else 18 * u
+        for dx in drops:
+            x1, y1 = dx * u, 64 * u
+            x2, y2 = (dx - 5) * u, (64 * u) + length
+            d.line([(x1, y1), (x2, y2)], fill=rain, width=lw)
+            cap = lw / 2
+            d.ellipse([x1 - cap, y1 - cap, x1 + cap, y1 + cap], fill=rain)
+            d.ellipse([x2 - cap, y2 - cap, x2 + cap, y2 + cap], fill=rain)
+
+    elif kind == "snow":
+        _draw_cloud_shape(d, cx, cy - 12 * u, u * 0.92, cloud)
+        for sx, sy, sr in ((30, 70, 4.2), (50, 76, 4.5), (70, 70, 4.2), (40, 86, 3.2), (60, 86, 3.2)):
+            d.ellipse([(sx - sr) * u, (sy - sr) * u, (sx + sr) * u, (sy + sr) * u], fill=star)
+
+    elif kind == "storm":
+        _draw_cloud_shape(d, cx, cy - 14 * u, u * 0.92, cloud_back)
+        # Crisp golden lightning bolt
+        bolt = [
+            (52 * u, 54 * u),
+            (40 * u, 74 * u),
+            (50 * u, 74 * u),
+            (44 * u, 92 * u),
+            (63 * u, 68 * u),
+            (52 * u, 68 * u),
+        ]
+        d.polygon(bolt, fill=sun)
+        lw = max(3, int(round(4 * u)))
+        for dx in (26, 72):
+            d.line([(dx * u, 66 * u), ((dx - 4) * u, 80 * u)], fill=rain, width=lw)
+
+    else:
+        _draw_cloud_shape(d, cx, cy, u * 0.92, cloud)
+
+    return im.resize((size, size), Image.Resampling.LANCZOS)
+
+
+# --- Text Measurement & Truncation Helpers ---
+
+def _text_size(draw: "ImageDraw.ImageDraw", text: str, font: "ImageFont.FreeTypeFont | ImageFont.ImageFont") -> tuple[int, int]:
+    if not text:
+        return 0, 0
+    box = draw.textbbox((0, 0), text, font=font)
+    return int(box[2] - box[0]), int(box[3] - box[1])
+
+
+def _truncate_px(
+    draw: "ImageDraw.ImageDraw",
+    text: str,
+    font: "ImageFont.FreeTypeFont | ImageFont.ImageFont",
+    max_width: int,
+) -> str:
+    if max_width <= 0 or not text:
+        return ""
+    w, _ = _text_size(draw, text, font)
+    if w <= max_width:
+        return text
+    ell = "…"
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        tw, _ = _text_size(draw, text[:mid].rstrip() + ell, font)
+        if tw <= max_width:
+            lo = mid
+        else:
+            hi = mid - 1
+    return (text[:lo].rstrip() + ell) if lo > 0 else ell
+
+
+def _draw_text_aligned(
+    draw: "ImageDraw.ImageDraw",
+    x: int,
+    y: int,
+    text: str,
+    font: "ImageFont.FreeTypeFont | ImageFont.ImageFont",
+    fill: tuple[int, int, int],
+    align: str = "left",
+) -> int:
+    """Draw text and return its rendered pixel width."""
+    if not text:
+        return 0
+    w, _ = _text_size(draw, text, font)
+    if align == "right":
+        draw.text((x - w, y), text, font=font, fill=fill)
+    elif align == "center":
+        draw.text((x - w // 2, y), text, font=font, fill=fill)
+    else:
+        draw.text((x, y), text, font=font, fill=fill)
+    return w
+
+
+def _format_human_time(dt: datetime, clock_24h: bool) -> str:
+    if clock_24h:
+        return dt.strftime("%H:%M")
+    hr = dt.hour % 12 or 12
+    ampm = "AM" if dt.hour < 12 else "PM"
+    return f"{hr}:{dt.minute:02d} {ampm}"
+
+
+def _format_sun_time(hhmm: str, clock_24h: bool) -> str:
+    if not hhmm or ":" not in hhmm:
+        return hhmm
+    if clock_24h:
+        return hhmm
+    try:
+        h_s, m_s = hhmm.split(":", 1)
+        hr = int(h_s)
+        ampm = "AM" if hr < 12 else "PM"
+        hr12 = hr % 12 or 12
+        return f"{hr12}:{m_s} {ampm}"
+    except ValueError:
+        return hhmm
+
+
+# --- Main Frame Renderers (Bedroom & Full Dashboard) ---
+
+def render_framebuffer_image(
+    width: int,
+    height: int,
+    state: DashboardState,
+    config: AppConfig,
+    now: datetime,
+    ui_state: UIRuntimeState,
+) -> "Image.Image":
+    """Render a complete RGB PIL Image at (width, height) for the active layout & theme."""
+    if not HAS_PIL:  # pragma: no cover
+        raise RuntimeError("Framebuffer renderer requires Pillow (sudo apt-get install python3-pil)")
+
+    theme = ui_state.theme or config.display.theme
+    layout = ui_state.layout or config.display.layout
+    dimmed = (
+        ui_state.dim_override
+        if ui_state.dim_override is not None
+        else is_in_dim_window(now, config.display.dim_start_hour, config.display.dim_end_hour)
+    )
+    pal = get_fb_palette(theme, dimmed=dimmed)
+    font_reg_path, font_bold_path = find_font_pair(config.display.font_regular, config.display.font_bold)
+
+    img = Image.new("RGB", (width, height), pal.bg)
+    if layout == "bedroom":
+        _render_fb_bedroom(img, state, config, now, pal, font_reg_path, font_bold_path)
+    else:
+        _render_fb_dashboard(img, state, config, now, pal, font_reg_path, font_bold_path)
+    return img
+
+
+def _render_fb_bedroom(
+    img: "Image.Image",
+    state: DashboardState,
+    config: AppConfig,
+    now: datetime,
+    pal: FBPalette,
+    font_reg_path: str | None,
+    font_bold_path: str | None,
+) -> None:
+    """Serene, Apple StandBy / Nest Hub-inspired bedside clock + huge weather, zero calendar."""
+    w, h = img.size
+    sc = min(w / 1920.0, h / 1080.0)
+    draw = ImageDraw.Draw(img)
+
+    f_clock = _make_font(font_bold_path, int(round(300 * sc)))
+    f_ampm = _make_font(font_reg_path, int(round(68 * sc)))
+    f_date = _make_font(font_reg_path, int(round(44 * sc)))
+    f_temp = _make_font(font_bold_path, int(round(168 * sc)))
+    f_unit = _make_font(font_reg_path, int(round(52 * sc)))
+    f_cond = _make_font(font_bold_path, int(round(44 * sc)))
+    f_meta = _make_font(font_reg_path, int(round(32 * sc)))
+    f_sub = _make_font(font_reg_path, int(round(27 * sc)))
+
+    if config.display.clock_24h:
+        time_str = now.strftime("%H:%M:%S" if config.display.show_seconds else "%H:%M")
+        ampm = ""
+    else:
+        hr12 = now.hour % 12 or 12
+        sec_part = f":{now.second:02d}" if config.display.show_seconds else ""
+        time_str = f"{hr12}:{now.minute:02d}{sec_part}"
+        ampm = "AM" if now.hour < 12 else "PM"
+
+    # Measure top time block accurately using bounding boxes so vertical centering is dead-on
+    clock_bbox = draw.textbbox((0, 0), time_str, font=f_clock)
+    clock_w = clock_bbox[2] - clock_bbox[0]
+    clock_h = clock_bbox[3] - clock_bbox[1]
+    ampm_w = (_text_size(draw, ampm, f_ampm)[0] + int(22 * sc)) if ampm else 0
+    total_clock_w = clock_w + ampm_w
+
+    # Upper half composition: Clock + Date
+    has_weather = config.weather.enabled
+    clock_top_y = int(round(h * (0.14 if has_weather else 0.30)))
+    clock_x = (w - total_clock_w) // 2
+    draw.text((clock_x - clock_bbox[0], clock_top_y - clock_bbox[1]), time_str, font=f_clock, fill=pal.text_primary)
+
+    if ampm:
+        ampm_bbox = draw.textbbox((0, 0), ampm, font=f_ampm)
+        ampm_h = ampm_bbox[3] - ampm_bbox[1]
+        # Align AM/PM cleanly with the bottom baseline of the giant clock
+        ampm_y = clock_top_y + clock_h - ampm_h - int(4 * sc)
+        draw.text(
+            (clock_x + clock_w + int(22 * sc) - ampm_bbox[0], ampm_y - ampm_bbox[1]),
+            ampm,
+            font=f_ampm,
+            fill=pal.text_muted,
+        )
+
+    # Quiet centered Date
+    date_fmt = "%A, %B %-d" if config.display.date_format == "%A, %B %-d, %Y" else config.display.date_format
+    date_str = _safe_strftime(now, date_fmt)
+    date_y = clock_top_y + clock_h + int(44 * sc)
+    _draw_text_aligned(draw, w // 2, date_y, date_str, f_date, pal.text_muted, align="center")
+
+    if not has_weather:
+        return
+
+    # Subtle inset horizontal hairline separating time and weather
+    div_y = date_y + int(98 * sc)
+    div_w = int(w * 0.56)
+    div_x0 = (w - div_w) // 2
+    draw.line([(div_x0, div_y), (div_x0 + div_w, div_y)], fill=pal.divider, width=max(1, int(round(2 * sc))))
+
+    # Lower half composition: Huge Vector Weather Icon + Huge Bold Temp + Calm 3-line Summary
+    wx_top_y = div_y + int(82 * sc)
+    weather = state.weather
+    if weather is None:
+        msg = "Updating weather…" if state.refreshing_weather else (state.weather_error or "Weather unavailable")
+        _draw_text_aligned(draw, w // 2, wx_top_y + int(40 * sc), msg, f_meta, pal.text_muted, align="center")
+        return
+
+    cur = weather.current
+    deg_unit = "F" if cur.temp_unit.endswith("F") else "C"
+    temp_str = f"{round(cur.temperature)}°"
+    cond_str = describe_wmo(cur.weather_code)
+
+    icon_sz = int(round(176 * sc))
+    icon_kind = wmo_icon_kind(cur.weather_code, cur.is_day)
+    icon_im = render_weather_icon_rgba(icon_kind, icon_sz, pal)
+
+    temp_bbox = draw.textbbox((0, 0), temp_str, font=f_temp)
+    temp_w = temp_bbox[2] - temp_bbox[0]
+    temp_h = temp_bbox[3] - temp_bbox[1]
+    unit_w, _ = _text_size(draw, deg_unit, f_unit)
+
+    meta_1 = ""
+    meta_2 = weather.location_name
+    if weather.daily:
+        d0 = weather.daily[0]
+        meta_1 = f"High {round(d0.temp_max)}°  ·  Low {round(d0.temp_min)}°  ·  Feels {round(cur.apparent_temperature)}°"
+        rain_str = f"Rain {d0.precip_probability}%  ·  " if d0.precip_probability >= 20 else ""
+        sr = _format_sun_time(d0.sunrise, config.display.clock_24h)
+        ss = _format_sun_time(d0.sunset, config.display.clock_24h)
+        sun_str = (
+            f"  ·  Sunrise {sr}"
+            if (now.hour < 12 or now.hour >= 18) and sr
+            else (f"  ·  Sunset {ss}" if ss else "")
+        )
+        meta_2 = f"{rain_str}{weather.location_name}{sun_str}"
+    else:
+        meta_1 = f"Feels like {round(cur.apparent_temperature)}°  ·  Wind {round(cur.wind_speed)} {cur.wind_unit}"
+
+    if weather.stale:
+        meta_2 = f"{weather.location_name}  ·  Offline cache"
+
+    w_cond = _text_size(draw, cond_str, f_cond)[0]
+    w_m1 = _text_size(draw, meta_1, f_meta)[0]
+    w_m2 = _text_size(draw, meta_2, f_sub)[0]
+    meta_block_w = max(w_cond, w_m1, w_m2)
+
+    gap1 = int(46 * sc)
+    gap2 = int(64 * sc)
+    total_wx_w = icon_sz + gap1 + temp_w + unit_w + int(6 * sc) + gap2 + meta_block_w
+    wx_x = max(int(48 * sc), (w - total_wx_w) // 2)
+
+    # Paste smooth vector weather icon
+    img.paste(icon_im, (wx_x, wx_top_y), icon_im)
+
+    # Huge bold temperature aligned vertically with icon center
+    tx = wx_x + icon_sz + gap1
+    ty = wx_top_y + (icon_sz - temp_h) // 2
+    draw.text((tx - temp_bbox[0], ty - temp_bbox[1]), temp_str, font=f_temp, fill=pal.temp)
+    unit_bbox = draw.textbbox((0, 0), deg_unit, font=f_unit)
+    draw.text(
+        (tx + temp_w + int(4 * sc) - unit_bbox[0], ty + temp_h - (unit_bbox[3] - unit_bbox[1]) - int(8 * sc) - unit_bbox[1]),
+        deg_unit,
+        font=f_unit,
+        fill=pal.text_muted,
+    )
+
+    # Calm 3-line summary aligned cleanly to the icon/temp band
+    mx = tx + temp_w + unit_w + int(6 * sc) + gap2
+    max_meta_w = max(120, w - mx - int(48 * sc))
+    draw.text((mx, wx_top_y + int(18 * sc)), _truncate_px(draw, cond_str, f_cond, max_meta_w), font=f_cond, fill=pal.text_primary)
+    draw.text((mx, wx_top_y + int(78 * sc)), _truncate_px(draw, meta_1, f_meta, max_meta_w), font=f_meta, fill=pal.text_secondary)
+    draw.text(
+        (mx, wx_top_y + int(126 * sc)),
+        _truncate_px(draw, meta_2, f_sub, max_meta_w),
+        font=f_sub,
+        fill=pal.warn if weather.stale else pal.text_muted,
+    )
+
+
+def _render_fb_dashboard(
+    img: "Image.Image",
+    state: DashboardState,
+    config: AppConfig,
+    now: datetime,
+    pal: FBPalette,
+    font_reg_path: str | None,
+    font_bold_path: str | None,
+) -> None:
+    """Modern wall dashboard (Clock + Now + Hero Weather + Calendar + 5-Day/Hourly Forecast)."""
+    w, h = img.size
+    sc = min(w / 1920.0, h / 1080.0)
+    draw = ImageDraw.Draw(img)
+
+    pad = int(round(44 * sc))
+    gutter = int(round(28 * sc))
+    radius = int(round(26 * sc))
+    card_pad = int(round(32 * sc))
+
+    top_h = int(round(256 * sc))
+    body_y = pad + top_h + gutter
+    body_h = h - body_y - pad
+
+    # 62% left / 38% right split
+    avail_w = w - pad * 2 - gutter
+    if config.calendar.enabled and config.weather.enabled:
+        left_w = int(round(avail_w * 0.615))
+        right_w = avail_w - left_w
+        right_x = pad + left_w + gutter
+    elif config.calendar.enabled:
+        left_w = w - pad * 2
+        right_w = 0
+        right_x = w
+    else:
+        left_w = 0
+        right_w = w - pad * 2
+        right_x = pad
+
+    def draw_card(x0: int, y0: int, cw: int, ch: int) -> None:
+        draw.rounded_rectangle(
+            [x0, y0, x0 + cw, y0 + ch],
+            radius=radius,
+            fill=pal.card,
+            outline=pal.card_border,
+            width=max(1, int(round(1.5 * sc))),
+        )
+
+    # Fonts
+    f_clock = _make_font(font_bold_path, int(round(138 * sc)))
+    f_ampm = _make_font(font_reg_path, int(round(34 * sc)))
+    f_date = _make_font(font_bold_path, int(round(32 * sc)))
+    f_now_lbl = _make_font(font_bold_path, int(round(22 * sc)))
+    f_now_title = _make_font(font_bold_path, int(round(28 * sc)))
+    f_now_sub = _make_font(font_reg_path, int(round(22 * sc)))
+
+    f_wx_temp = _make_font(font_bold_path, int(round(112 * sc)))
+    f_wx_unit = _make_font(font_reg_path, int(round(34 * sc)))
+    f_wx_city = _make_font(font_bold_path, int(round(26 * sc)))
+    f_wx_cond = _make_font(font_bold_path, int(round(28 * sc)))
+    f_wx_meta = _make_font(font_reg_path, int(round(22 * sc)))
+
+    f_sec = _make_font(font_bold_path, int(round(28 * sc)))
+    f_legend = _make_font(font_reg_path, int(round(20 * sc)))
+    f_day_hdr = _make_font(font_bold_path, int(round(22 * sc)))
+    f_ev_time = _make_font(font_reg_path, int(round(22 * sc)))
+    f_ev_time_b = _make_font(font_bold_path, int(round(22 * sc)))
+    f_ev_title = _make_font(font_reg_path, int(round(24 * sc)))
+    f_ev_title_b = _make_font(font_bold_path, int(round(24 * sc)))
+    f_ev_tag = _make_font(font_reg_path, int(round(20 * sc)))
+    f_pill = _make_font(font_bold_path, int(round(21 * sc)))
+
+    f_fc_day = _make_font(font_reg_path, int(round(23 * sc)))
+    f_fc_day_b = _make_font(font_bold_path, int(round(23 * sc)))
+    f_fc_num = _make_font(font_reg_path, int(round(22 * sc)))
+    f_fc_num_b = _make_font(font_bold_path, int(round(22 * sc)))
+    f_fc_rain = _make_font(font_bold_path, int(round(19 * sc)))
+    f_hr_lbl = _make_font(font_reg_path, int(round(20 * sc)))
+    f_hr_temp = _make_font(font_bold_path, int(round(25 * sc)))
+    f_cond_lbl = _make_font(font_reg_path, int(round(20 * sc)))
+    f_cond_val = _make_font(font_bold_path, int(round(22 * sc)))
+
+    # =========================================================================
+    # 1. TOP-LEFT CARD: Giant Crisp Clock + Date + Active NOW Progress Block
+    # =========================================================================
+    top_left_w = left_w if left_w > 0 else (w - pad * 2)
+    draw_card(pad, pad, top_left_w, top_h)
+
+    if config.display.clock_24h:
+        time_str = now.strftime("%H:%M:%S" if config.display.show_seconds else "%H:%M")
+        ampm = ""
+    else:
+        hr12 = now.hour % 12 or 12
+        sec_part = f":{now.second:02d}" if config.display.show_seconds else ""
+        time_str = f"{hr12}:{now.minute:02d}{sec_part}"
+        ampm = "AM" if now.hour < 12 else "PM"
+
+    cb = draw.textbbox((0, 0), time_str, font=f_clock)
+    cw_px, ch_px = cb[2] - cb[0], cb[3] - cb[1]
+    cx = pad + card_pad + int(8 * sc)
+    cy = pad + (top_h - ch_px) // 2
+    draw.text((cx - cb[0], cy - cb[1]), time_str, font=f_clock, fill=pal.text_primary)
+
+    clock_right = cx + cw_px
+    if ampm:
+        ab = draw.textbbox((0, 0), ampm, font=f_ampm)
+        ax = clock_right + int(14 * sc)
+        ay = cy + ch_px - (ab[3] - ab[1]) - int(4 * sc)
+        draw.text((ax - ab[0], ay - ab[1]), ampm, font=f_ampm, fill=pal.text_muted)
+        clock_right = ax + (ab[2] - ab[0])
+
+    # Vertical hairline divider inside Top-Left card separating clock from Date/Now
+    info_div_x = clock_right + int(40 * sc)
+    info_x = info_div_x + int(36 * sc)
+    info_w = (pad + top_left_w - card_pad) - info_x
+    if info_w >= int(220 * sc):
+        draw.line(
+            [(info_div_x, pad + int(38 * sc)), (info_div_x, pad + top_h - int(38 * sc))],
+            fill=pal.divider,
+            width=max(1, int(round(2 * sc))),
+        )
+        date_str = _safe_strftime(now, config.display.date_format)
+        draw.text((info_x, pad + int(38 * sc)), _truncate_px(draw, date_str, f_date, info_w), font=f_date, fill=pal.text_primary)
+
+        up_next = _find_up_next(state.calendar.events, now) if (state.calendar and state.calendar.events) else None
+        now_y = pad + int(102 * sc)
+        if up_next is not None:
+            tag, ev = up_next
+            if tag == "NOW":
+                # Rounded left accent bar
+                rail_w = max(4, int(round(6 * sc)))
+                draw.rounded_rectangle(
+                    [info_x, now_y, info_x + rail_w, now_y + int(112 * sc)],
+                    radius=rail_w // 2,
+                    fill=pal.accent,
+                )
+                tx = info_x + rail_w + int(18 * sc)
+                tw = info_w - rail_w - int(18 * sc)
+                draw.text((tx, now_y - int(2 * sc)), "NOW", font=f_now_lbl, fill=pal.accent)
+                now_w = _text_size(draw, "NOW", f_now_lbl)[0] + int(14 * sc)
+                draw.text((tx + now_w, now_y - int(6 * sc)), _truncate_px(draw, ev.summary, f_now_title, tw - now_w), font=f_now_title, fill=pal.text_primary)
+
+                # Smooth rounded progress bar
+                total_s = max(1.0, (ev.end - ev.start).total_seconds())
+                frac = max(0.05, min(1.0, (now - ev.start).total_seconds() / total_s))
+                bar_y = now_y + int(42 * sc)
+                bar_w = min(int(210 * sc), max(int(100 * sc), tw - int(180 * sc)))
+                bar_h = max(6, int(round(9 * sc)))
+                draw.rounded_rectangle([tx, bar_y, tx + bar_w, bar_y + bar_h], radius=bar_h // 2, fill=pal.bar_track)
+                fill_w = max(bar_h, int(round(bar_w * frac)))
+                draw.rounded_rectangle([tx, bar_y, tx + fill_w, bar_y + bar_h], radius=bar_h // 2, fill=pal.accent)
+
+                rem = f"{_format_duration_short(ev.end - now)} left"
+                draw.text((tx + bar_w + int(18 * sc), bar_y - int(9 * sc)), rem, font=f_now_sub, fill=pal.text_secondary)
+
+                end_str = _format_human_time(ev.end, config.display.clock_24h)
+                sub = f"Until {end_str}" + (f"  ·  {ev.location}" if ev.location else "")
+                draw.text((tx, now_y + int(76 * sc)), _truncate_px(draw, sub, f_now_sub, tw), font=f_now_sub, fill=pal.text_muted)
+            elif tag == "TODAY":
+                draw.text((info_x, now_y + int(10 * sc)), "Today", font=f_now_lbl, fill=pal.accent)
+                draw.text((info_x, now_y + int(42 * sc)), _truncate_px(draw, ev.summary, f_now_title, info_w), font=f_now_title, fill=pal.text_primary)
+            else:
+                rail_w = max(4, int(round(5 * sc)))
+                draw.rounded_rectangle(
+                    [info_x, now_y + int(4 * sc), info_x + rail_w, now_y + int(84 * sc)],
+                    radius=rail_w // 2,
+                    fill=pal.card_border,
+                )
+                tx = info_x + rail_w + int(18 * sc)
+                tw = info_w - rail_w - int(18 * sc)
+                cd = _format_countdown(ev.start - now)
+                draw.text((tx, now_y + int(2 * sc)), f"Up next  ·  {cd}", font=f_now_lbl, fill=pal.accent)
+                draw.text((tx, now_y + int(34 * sc)), _truncate_px(draw, ev.summary, f_now_title, tw), font=f_now_title, fill=pal.text_primary)
+                start_str = _format_human_time(ev.start, config.display.clock_24h)
+                sub = f"{start_str}" + (f"  ·  {ev.location}" if ev.location else "")
+                draw.text((tx, now_y + int(72 * sc)), _truncate_px(draw, sub, f_now_sub, tw), font=f_now_sub, fill=pal.text_muted)
+        else:
+            draw.text((info_x, now_y + int(18 * sc)), "Clear schedule ahead", font=f_now_sub, fill=pal.text_muted)
+
+    # =========================================================================
+    # 2. TOP-RIGHT CARD: Hero Current Weather (Smooth Vector Icon + Bold Temp)
+    # =========================================================================
+    if config.weather.enabled and right_w > 0:
+        draw_card(right_x, pad, right_w, top_h)
+        wx = state.weather
+        if wx is None:
+            msg = "Updating weather…" if state.refreshing_weather else (state.weather_error or "Weather unavailable")
+            draw.text((right_x + card_pad, pad + int(105 * sc)), _truncate_px(draw, msg, f_wx_meta, right_w - card_pad * 2), font=f_wx_meta, fill=pal.text_muted)
+        else:
+            cur = wx.current
+            deg_unit = "F" if cur.temp_unit.endswith("F") else "C"
+            cond = describe_wmo(cur.weather_code)
+
+            # Top line inside card: City on left, Condition on right
+            draw.text((right_x + card_pad, pad + int(26 * sc)), _truncate_px(draw, wx.location_name, f_wx_city, right_w // 2), font=f_wx_city, fill=pal.accent)
+            _draw_text_aligned(draw, right_x + right_w - card_pad, pad + int(25 * sc), _truncate_px(draw, cond, f_wx_cond, right_w // 2), f_wx_cond, pal.text_primary, align="right")
+
+            # Smooth vector weather icon
+            icon_sz = int(round(138 * sc))
+            icon_im = render_weather_icon_rgba(wmo_icon_kind(cur.weather_code, cur.is_day), icon_sz, pal)
+            icon_x = right_x + card_pad
+            icon_y = pad + int(82 * sc)
+            img.paste(icon_im, (icon_x, icon_y), icon_im)
+
+            # Big bold temperature right beside the icon
+            temp_str = f"{round(cur.temperature)}°"
+            tb = draw.textbbox((0, 0), temp_str, font=f_wx_temp)
+            tw_px, th_px = tb[2] - tb[0], tb[3] - tb[1]
+            tx = icon_x + icon_sz + int(22 * sc)
+            ty = icon_y + (icon_sz - th_px) // 2 - int(4 * sc)
+            draw.text((tx - tb[0], ty - tb[1]), temp_str, font=f_wx_temp, fill=pal.temp)
+            ub = draw.textbbox((0, 0), deg_unit, font=f_wx_unit)
+            draw.text(
+                (tx + tw_px + int(4 * sc) - ub[0], ty + th_px - (ub[3] - ub[1]) - int(4 * sc) - ub[1]),
+                deg_unit,
+                font=f_wx_unit,
+                fill=pal.text_muted,
+            )
+
+            # Right-aligned clean weather summary (H/L, Feels, Rain)
+            rx_end = right_x + right_w - card_pad
+            if wx.daily:
+                d0 = wx.daily[0]
+                _draw_text_aligned(draw, rx_end, icon_y + int(20 * sc), f"H {round(d0.temp_max)}°  ·  L {round(d0.temp_min)}°", f_wx_meta, pal.text_secondary, align="right")
+                _draw_text_aligned(draw, rx_end, icon_y + int(56 * sc), f"Feels like {round(cur.apparent_temperature)}°", f_wx_meta, pal.text_muted, align="right")
+                if wx.stale:
+                    _draw_text_aligned(draw, rx_end, icon_y + int(92 * sc), "Offline cache", f_wx_meta, pal.warn, align="right")
+                else:
+                    r_pct = d0.precip_probability
+                    _draw_text_aligned(draw, rx_end, icon_y + int(92 * sc), f"Rain {r_pct}%", f_wx_meta, pal.accent if r_pct >= 50 else pal.text_muted, align="right")
+            else:
+                _draw_text_aligned(draw, rx_end, icon_y + int(44 * sc), f"Feels like {round(cur.apparent_temperature)}°", f_wx_meta, pal.text_muted, align="right")
+
+    # =========================================================================
+    # 3. BOTTOM-LEFT CARD: Clean Calendar Agenda with Tinted All-Day Pills
+    # =========================================================================
+    if config.calendar.enabled and left_w > 0:
+        draw_card(pad, body_y, left_w, body_h)
+        cx0 = pad + card_pad
+        cx_end = pad + left_w - card_pad
+        cw_in = cx_end - cx0
+        cur_y = body_y + int(28 * sc)
+
+        draw.text((cx0, cur_y), "Calendar", font=f_sec, fill=pal.text_primary)
+
+        # Subtle dot-prefixed feed legend on right
+        cal = state.calendar
+        if cal and cal.feed_names:
+            lx = cx_end
+            dot_r = max(4, int(round(5 * sc)))
+            for name, color in reversed(cal.feed_names):
+                fg_c, _ = pal.cal_colors.get(color, pal.cal_colors["cyan"])
+                nw, nh = _text_size(draw, name, f_legend)
+                lx -= nw
+                draw.text((lx, cur_y + int(6 * sc)), name, font=f_legend, fill=pal.text_muted)
+                lx -= int(10 * sc) + dot_r * 2
+                cy_dot = cur_y + int(6 * sc) + nh // 2 + int(2 * sc)
+                draw.ellipse([lx, cy_dot - dot_r, lx + dot_r * 2, cy_dot + dot_r], fill=fg_c)
+                lx -= int(22 * sc)
+
+        cur_y += int(56 * sc)
+        max_y = body_y + body_h - int(22 * sc)
+
+        if cal is None:
+            msg = "Loading calendars…" if state.refreshing_calendar else (state.calendar_error or "No calendar configured")
+            draw.text((cx0, cur_y + int(12 * sc)), msg, font=f_ev_title, fill=pal.text_muted)
+        elif not cal.events:
+            draw.text((cx0, cur_y + int(12 * sc)), f"No upcoming events in the next {config.calendar.days_ahead} days.", font=f_ev_title, fill=pal.text_muted)
+        else:
+            grouped = _group_events_by_day(cal.events, now.date(), config.calendar.days_ahead)
+            today = now.date()
+
+            # Identify first upcoming timed event today for subtle countdown chip
+            first_next_uid: str | None = None
+            for d_date, d_evs in grouped:
+                if d_date == today:
+                    for ev in d_evs:
+                        if not ev.all_day and ev.start > now:
+                            first_next_uid = ev.uid
+                            break
+                    break
+
+            time_col_w = int(round((150 if config.display.clock_24h else 188) * sc))
+            row_h = int(round(44 * sc))
+            pill_row_h = int(round(42 * sc))
+            day_hdr_h = int(round(36 * sc))
+
+            for g_idx, (d_date, d_evs) in enumerate(grouped):
+                if cur_y + day_hdr_h > max_y:
+                    break
+                if g_idx > 0:
+                    cur_y += int(14 * sc)
+                is_today = d_date == today
+                if is_today:
+                    day_lbl = f"Today  ·  {_safe_strftime(datetime.combine(d_date, datetime.min.time()), '%a, %b %-d')}"
+                elif d_date == today + timedelta(days=1):
+                    day_lbl = f"Tomorrow  ·  {_safe_strftime(datetime.combine(d_date, datetime.min.time()), '%a, %b %-d')}"
+                else:
+                    day_lbl = _safe_strftime(datetime.combine(d_date, datetime.min.time()), "%A, %b %-d")
+
+                lw_d = _draw_text_aligned(draw, cx0, cur_y, day_lbl, f_day_hdr, pal.accent if is_today else pal.text_secondary)
+                line_y = cur_y + int(15 * sc)
+                draw.line([(cx0 + lw_d + int(18 * sc), line_y), (cx_end, line_y)], fill=pal.divider, width=max(1, int(round(1.5 * sc))))
+                cur_y += day_hdr_h
+
+                # Separate all-day pills cleanly from timed rows
+                all_days = [e for e in d_evs if e.all_day]
+                timed = [e for e in d_evs if not e.all_day]
+
+                if all_days and cur_y + pill_row_h <= max_y:
+                    px = cx0
+                    pill_h = int(round(34 * sc))
+                    for ev in all_days:
+                        fg_c, bg_c = pal.cal_colors.get(ev.color, pal.cal_colors["green"])
+                        lbl = f"{ev.summary}"
+                        tw_p, th_p = _text_size(draw, lbl, f_pill)
+                        pw = min(cw_in - (px - cx0), tw_p + int(32 * sc))
+                        if pw < int(80 * sc):
+                            break
+                        draw.rounded_rectangle([px, cur_y + int(2 * sc), px + pw, cur_y + int(2 * sc) + pill_h], radius=pill_h // 2, fill=bg_c)
+                        draw.text((px + int(16 * sc), cur_y + int(2 * sc) + (pill_h - th_p) // 2 - int(2 * sc)), _truncate_px(draw, lbl, f_pill, pw - int(32 * sc)), font=f_pill, fill=fg_c)
+                        px += pw + int(12 * sc)
+                    cur_y += pill_row_h
+
+                for ev in timed:
+                    if cur_y + row_h > max_y:
+                        break
+                    is_now = ev.start <= now < ev.end
+                    is_past = is_today and (ev.end <= now)
+                    fg_c, bg_c = pal.cal_colors.get(ev.color, pal.cal_colors["cyan"])
+
+                    # Highlight active NOW row with soft tinted background + left accent pill
+                    if is_now:
+                        draw.rounded_rectangle(
+                            [cx0 - int(10 * sc), cur_y, cx_end + int(10 * sc), cur_y + row_h - int(4 * sc)],
+                            radius=int(12 * sc),
+                            fill=pal.row_highlight,
+                        )
+                        bar_w = max(4, int(round(5 * sc)))
+                        draw.rounded_rectangle(
+                            [cx0 - int(2 * sc), cur_y + int(6 * sc), cx0 - int(2 * sc) + bar_w, cur_y + row_h - int(10 * sc)],
+                            radius=bar_w // 2,
+                            fill=pal.accent,
+                        )
+                    else:
+                        dot_r = max(4, int(round(5 * sc)))
+                        dot_y = cur_y + (row_h - int(4 * sc)) // 2
+                        draw.ellipse([cx0, dot_y - dot_r, cx0 + dot_r * 2, dot_y + dot_r], fill=pal.text_past if is_past else fg_c)
+
+                    # Time string
+                    t_str = f"{_format_time_short(ev.start, config.display.clock_24h)} – {_format_time_short(ev.end, config.display.clock_24h)}"
+                    t_font = f_ev_time_b if is_now else f_ev_time
+                    t_fill = pal.text_primary if is_now else (pal.text_past if is_past else (pal.text_secondary if is_today else pal.text_muted))
+                    tx = cx0 + int(22 * sc)
+                    text_y = cur_y + int(8 * sc)
+                    draw.text((tx, text_y), t_str, font=t_font, fill=t_fill)
+
+                    # Right-aligned calendar tag
+                    tag_w = _draw_text_aligned(
+                        draw,
+                        cx_end,
+                        text_y + int(2 * sc),
+                        ev.calendar_name,
+                        f_ev_tag,
+                        pal.text_past if is_past else fg_c,
+                        align="right",
+                    )
+
+                    # Optional quiet countdown chip on next upcoming today event
+                    hint_w = 0
+                    hint_txt = ""
+                    if ev.uid == first_next_uid and not is_past and not is_now:
+                        hint_txt = _format_countdown(ev.start - now)
+                        hint_w = _text_size(draw, hint_txt, f_ev_tag)[0] + int(26 * sc)
+
+                    # Event title + subtle location
+                    sum_x = tx + time_col_w
+                    sum_max = (cx_end - tag_w - int(22 * sc) - hint_w) - sum_x
+                    s_font = f_ev_title_b if is_now else f_ev_title
+                    s_fill = pal.text_primary if is_now else (pal.text_past if is_past else pal.text_primary)
+                    sum_txt = ev.summary
+                    if ev.location:
+                        cand = f"{ev.summary}  ·  {ev.location}"
+                        if _text_size(draw, cand, s_font)[0] <= sum_max:
+                            sum_txt = cand
+                    drawn_sum = _truncate_px(draw, sum_txt, s_font, sum_max)
+                    draw.text((sum_x, text_y - int(1 * sc)), drawn_sum, font=s_font, fill=s_fill)
+
+                    if hint_txt and sum_max > 0:
+                        _draw_text_aligned(draw, cx_end - tag_w - int(22 * sc), text_y + int(2 * sc), hint_txt, f_ev_tag, pal.text_muted, align="right")
+
+                    cur_y += row_h
+
+    # =========================================================================
+    # 4. BOTTOM-RIGHT CARD: 5-Day Forecast (Range Pills) + Next Hours + Details
+    # =========================================================================
+    if config.weather.enabled and right_w > 0:
+        draw_card(right_x, body_y, right_w, body_h)
+        fx0 = right_x + card_pad
+        fx_end = right_x + right_w - card_pad
+        fw_in = fx_end - fx0
+        cur_y = body_y + int(28 * sc)
+
+        wx = state.weather
+        draw.text((fx0, cur_y), "Forecast", font=f_sec, fill=pal.text_primary)
+        cur_y += int(52 * sc)
+
+        if wx is None:
+            msg = "Updating forecast…" if state.refreshing_weather else (state.weather_error or "Unavailable")
+            draw.text((fx0, cur_y + int(10 * sc)), msg, font=f_fc_day, fill=pal.text_muted)
+        else:
+            # --- 5-Day Forecast with Apple-Weather-style temp range pills ---
+            if wx.daily:
+                week_lo = min(d.temp_min for d in wx.daily)
+                week_hi = max(d.temp_max for d in wx.daily)
+                span = max(1.0, week_hi - week_lo)
+
+                fc_row_h = int(round(56 * sc))
+                mini_icon_sz = int(round(42 * sc))
+                bar_w = int(round(196 * sc))
+                bar_h = max(8, int(round(11 * sc)))
+                hi_x = fx_end
+                bar_x = hi_x - int(60 * sc) - bar_w
+                lo_x = bar_x - int(18 * sc)
+                rain_x = lo_x - int(70 * sc)
+                icon_x = fx0 + int(128 * sc)
+
+                for idx, d_fc in enumerate(wx.daily):
+                    day_lbl = "Today" if idx == 0 else _safe_strftime(datetime.combine(d_fc.day, datetime.min.time()), "%a %-d")
+                    draw.text((fx0, cur_y + int(10 * sc)), day_lbl, font=f_fc_day_b if idx == 0 else f_fc_day, fill=pal.text_primary if idx == 0 else pal.text_secondary)
+
+                    # Mini vector icon
+                    m_im = render_weather_icon_rgba(wmo_icon_kind(d_fc.weather_code, True), mini_icon_sz, pal)
+                    img.paste(m_im, (icon_x, cur_y + int(4 * sc)), m_im)
+
+                    # Rain chance % (show cleanly when >= 20%)
+                    if d_fc.precip_probability >= 20:
+                        _draw_text_aligned(
+                            draw,
+                            rain_x,
+                            cur_y + int(13 * sc),
+                            f"{d_fc.precip_probability}%",
+                            f_fc_rain,
+                            pal.accent if d_fc.precip_probability >= 50 else pal.text_muted,
+                            align="right",
+                        )
+
+                    # Low temp
+                    _draw_text_aligned(draw, lo_x, cur_y + int(11 * sc), f"{round(d_fc.temp_min)}°", f_fc_num, pal.text_muted, align="right")
+
+                    # Weekly min..max range bar
+                    by = cur_y + int(20 * sc)
+                    draw.rounded_rectangle([bar_x, by, bar_x + bar_w, by + bar_h], radius=bar_h // 2, fill=pal.bar_track)
+                    start_f = (d_fc.temp_min - week_lo) / span
+                    end_f = (d_fc.temp_max - week_lo) / span
+                    bx1 = bar_x + int(round(start_f * bar_w))
+                    bx2 = max(bx1 + bar_h, bar_x + int(round(end_f * bar_w)))
+                    # Blend cool->warm based on day's midpoint
+                    mid_f = (start_f + end_f) / 2.0
+                    pill_col = tuple(int(round(pal.bar_cool[i] * (1 - mid_f) + pal.bar_warm[i] * mid_f)) for i in range(3))
+                    draw.rounded_rectangle([bx1, by, bx2, by + bar_h], radius=bar_h // 2, fill=pill_col)
+
+                    # High temp
+                    _draw_text_aligned(draw, hi_x, cur_y + int(11 * sc), f"{round(d_fc.temp_max)}°", f_fc_num_b if idx == 0 else f_fc_num, pal.temp if idx == 0 else pal.text_primary, align="right")
+
+                    cur_y += fc_row_h
+
+            # --- Next Hours Strip ---
+            cur_y += int(18 * sc)
+            draw.line([(fx0, cur_y), (fx_end, cur_y)], fill=pal.divider, width=max(1, int(round(1.5 * sc))))
+            cur_y += int(22 * sc)
+            draw.text((fx0, cur_y), "Next Hours", font=f_day_hdr, fill=pal.text_secondary)
+            cur_y += int(38 * sc)
+
+            if wx.hourly:
+                n_slots = 5
+                step = 3 if len(wx.hourly) >= n_slots * 3 else 1
+                slots = [wx.hourly[i] for i in range(0, len(wx.hourly), step)][:n_slots]
+                col_w = fw_in // max(1, len(slots))
+                h_icon_sz = int(round(44 * sc))
+                for s_idx, hf in enumerate(slots):
+                    scx = fx0 + s_idx * col_w + col_w // 2
+                    hr_lbl = hf.time.strftime("%H:%M") if config.display.clock_24h else f"{hf.time.hour % 12 or 12} {'AM' if hf.time.hour < 12 else 'PM'}"
+                    _draw_text_aligned(draw, scx, cur_y, hr_lbl, f_hr_lbl, pal.text_muted, align="center")
+                    is_hr_day = 6 <= hf.time.hour < 19
+                    h_im = render_weather_icon_rgba(wmo_icon_kind(hf.weather_code, is_hr_day), h_icon_sz, pal)
+                    img.paste(h_im, (scx - h_icon_sz // 2, cur_y + int(30 * sc)), h_im)
+                    _draw_text_aligned(draw, scx, cur_y + int(82 * sc), f"{round(hf.temperature)}°", f_hr_temp, pal.text_primary if s_idx == 0 else pal.text_secondary, align="center")
+                    if hf.precip_probability >= 20:
+                        _draw_text_aligned(
+                            draw,
+                            scx,
+                            cur_y + int(116 * sc),
+                            f"{hf.precip_probability}%",
+                            f_fc_rain,
+                            pal.accent if hf.precip_probability >= 50 else pal.text_muted,
+                            align="center",
+                        )
+
+            # --- Compact Conditions Footer pinned neatly to bottom of Forecast card ---
+            foot_y = body_y + body_h - int(84 * sc)
+            if foot_y > cur_y + int(138 * sc):
+                draw.line([(fx0, foot_y - int(16 * sc)), (fx_end, foot_y - int(16 * sc))], fill=pal.divider, width=max(1, int(round(1.5 * sc))))
+                cur = wx.current
+                sr = _format_sun_time(wx.daily[0].sunrise, config.display.clock_24h) if wx.daily else "--"
+                ss = _format_sun_time(wx.daily[0].sunset, config.display.clock_24h) if wx.daily else "--"
+                items = [
+                    ("Wind", f"{round(cur.wind_speed)} {cur.wind_unit}"),
+                    ("Humidity", f"{cur.humidity}%"),
+                    ("Sunrise", sr),
+                    ("Sunset", ss),
+                ]
+                cell_w = fw_in // len(items)
+                for i, (k_lbl, v_lbl) in enumerate(items):
+                    ix = fx0 + i * cell_w
+                    draw.text((ix, foot_y), k_lbl, font=f_cond_lbl, fill=pal.text_muted)
+                    draw.text((ix, foot_y + int(28 * sc)), v_lbl, font=f_cond_val, fill=pal.text_secondary)
+
+
+# --- Live Framebuffer Event Loop ---
+
+class FramebufferRunner:
+    """Runs pidash directly on /dev/fb0 inside multi-user.target with clean signal & key handling."""
+
+    def __init__(
+        self,
+        config: AppConfig,
+        tz: tzinfo,
+        demo: bool = False,
+        config_path: Path | None = None,
+    ) -> None:
+        self._config = config
+        self._tz = tz
+        self._store = DashboardStore(config=config, tz=tz, demo=demo)
+        self._ui_state = UIRuntimeState(
+            theme=config.display.theme,
+            layout=config.display.layout,
+            clock_style=config.display.clock_style,
+            border_style=config.display.border_style,
+            show_status_bar=False,
+            demo=demo,
+            config_path=config_path,
+        )
+        self._should_exit = False
+
+    def run(self) -> None:
+        if not HAS_PIL:
+            raise RuntimeError("Framebuffer mode requires Pillow: sudo apt-get install python3-pil")
+
+        info = probe_framebuffer(self._config.display.fb_device)
+        prev_sigterm = signal.getsignal(signal.SIGTERM)
+        prev_sigint = signal.getsignal(signal.SIGINT)
+
+        def _request_stop(_signum: int, _frame: object) -> None:
+            self._should_exit = True
+
+        signal.signal(signal.SIGTERM, _request_stop)
+        signal.signal(signal.SIGINT, _request_stop)
+
+        # Hide kernel cursor on active TTY and put stdin in raw non-blocking mode if attached to a TTY
+        stdin_fd: int | None = None
+        old_termios = None
+        try:
+            if sys.stdin.isatty():
+                stdin_fd = sys.stdin.fileno()
+                old_termios = termios.tcgetattr(stdin_fd)
+                tty.setcbreak(stdin_fd)
+            if sys.stdout.isatty():
+                sys.stdout.write("\x1b[?25l\x1b[2J\x1b[H")
+                sys.stdout.flush()
+        except OSError:
+            stdin_fd = None
+
+        self._store.start()
+        last_signature: tuple[object, ...] | None = None
+        try:
+            while not self._should_exit:
+                now = datetime.now(self._tz)
+                state = self._store.snapshot()
+                dimmed = (
+                    self._ui_state.dim_override
+                    if self._ui_state.dim_override is not None
+                    else is_in_dim_window(now, self._config.display.dim_start_hour, self._config.display.dim_end_hour)
+                )
+                time_bucket = now.strftime("%Y%m%d%H%M%S" if self._config.display.show_seconds else "%Y%m%d%H%M")
+                signature = (
+                    time_bucket,
+                    self._ui_state.theme,
+                    self._ui_state.layout,
+                    dimmed,
+                    state.weather.fetched_at if state.weather else None,
+                    state.calendar.fetched_at if state.calendar else None,
+                    state.weather_error,
+                    state.calendar_error,
+                )
+
+                if signature != last_signature:
+                    img = render_framebuffer_image(info.width, info.height, state, self._config, now, self._ui_state)
+                    raw = encode_image_for_fb(img, info)
+                    write_frame_to_fb(self._config.display.fb_device, raw)
+                    last_signature = signature
+
+                # Wait up to refresh_ui_seconds while listening for optional keyboard input
+                wait_s = max(0.25, min(1.0, self._config.display.refresh_ui_seconds))
+                if stdin_fd is not None:
+                    ready, _, _ = select.select([stdin_fd], [], [], wait_s)
+                    if ready:
+                        ch = os.read(stdin_fd, 1).decode("utf-8", errors="ignore")
+                        if ch:
+                            self._handle_key(ch)
+                            last_signature = None  # Force immediate redraw on key action
+                else:
+                    time.sleep(wait_s)
+        finally:
+            self._store.stop()
+            if stdin_fd is not None and old_termios is not None:
+                try:
+                    termios.tcsetattr(stdin_fd, termios.TCSADRAIN, old_termios)
+                except OSError:
+                    pass
+            try:
+                if sys.stdout.isatty():
+                    sys.stdout.write("\x1b[?25h")
+                    sys.stdout.flush()
+            except OSError:
+                pass
+            signal.signal(signal.SIGTERM, prev_sigterm)
+            signal.signal(signal.SIGINT, prev_sigint)
+
+    def _handle_key(self, ch: str) -> None:
+        low = ch.lower()
+        if low == "q" and not self._config.display.kiosk_mode:
+            self._should_exit = True
+        elif low == "r":
+            self._store.trigger_refresh()
+        elif low == "t":
+            idx = VALID_THEMES.index(self._ui_state.theme) if self._ui_state.theme in VALID_THEMES else 0
+            self._ui_state.theme = VALID_THEMES[(idx + 1) % len(VALID_THEMES)]
+        elif low == "l":
+            idx = VALID_LAYOUTS.index(self._ui_state.layout) if self._ui_state.layout in VALID_LAYOUTS else 0
+            self._ui_state.layout = VALID_LAYOUTS[(idx + 1) % len(VALID_LAYOUTS)]
+        elif low == "d":
+            self._ui_state.dim_override = True if self._ui_state.dim_override is None else (not self._ui_state.dim_override)
