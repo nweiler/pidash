@@ -646,8 +646,18 @@ def fetch_calendars(
 ) -> CalendarSnapshot:
     """Fetch and merge all configured iCalendar feeds into a CalendarSnapshot."""
     current_now = now or datetime.now(tz)
-    window_start = datetime.combine(current_now.date(), time.min, tzinfo=tz)
-    window_end = window_start + timedelta(days=cfg.days_ahead)
+    today = current_now.date()
+    # Ensure grid view covers the full rolling multi-week grid (including earlier days this week)
+    if cfg.view == "grid":
+        offset_from_start = (today.weekday() + 1) % 7 if cfg.week_start == "sunday" else today.weekday()
+        start_day = today - timedelta(days=offset_from_start)
+        span_days = max(cfg.days_ahead + offset_from_start, cfg.grid_weeks * 7)
+    else:
+        start_day = today
+        # Always fetch at least 21 days so toggling live to grid view ('v') immediately has events
+        span_days = max(cfg.days_ahead, cfg.grid_weeks * 7)
+    window_start = datetime.combine(start_day, time.min, tzinfo=tz)
+    window_end = window_start + timedelta(days=span_days)
 
     all_events: list[CalendarEvent] = []
     errors: list[str] = []
@@ -684,7 +694,7 @@ def fetch_calendars(
 
 
 def make_demo_calendar(tz: tzinfo) -> CalendarSnapshot:
-    """Create realistic sample multi-calendar events for --demo mode."""
+    """Create realistic sample multi-calendar events across 3 weeks for --demo mode."""
     now = datetime.now(tz)
     today = now.date()
 
@@ -766,46 +776,36 @@ def make_demo_calendar(tz: tzinfo) -> CalendarSnapshot:
         *today_timed,
         CalendarEvent(
             uid="demo-tom-1",
-            summary="Farmers Market",
-            start=dt_at(1, 9, 30),
-            end=dt_at(1, 11, 0),
-            all_day=False,
-            calendar_name="Personal",
-            color="cyan",
-            location="Ballard Ave",
-        ),
-        CalendarEvent(
-            uid="demo-tom-2",
-            summary="Soccer Practice",
-            start=dt_at(1, 14, 0),
-            end=dt_at(1, 15, 30),
-            all_day=False,
-            calendar_name="Family",
-            color="green",
-            location="Woodland Park",
-        ),
-        CalendarEvent(
-            uid="demo-d2-1",
             summary="Dentist Appointment",
-            start=dt_at(2, 10, 0),
-            end=dt_at(2, 10, 45),
+            start=dt_at(1, 10, 0),
+            end=dt_at(1, 10, 45),
             all_day=False,
             calendar_name="Personal",
             color="cyan",
             location="Downtown Dental",
         ),
         CalendarEvent(
-            uid="demo-d2-2",
+            uid="demo-tom-2",
             summary="Sprint Review",
-            start=dt_at(2, 13, 0),
-            end=dt_at(2, 14, 0),
+            start=dt_at(1, 13, 0),
+            end=dt_at(1, 14, 0),
             all_day=False,
             calendar_name="Work",
             color="yellow",
         ),
         CalendarEvent(
+            uid="demo-d2-1",
+            summary="Soccer Practice",
+            start=dt_at(2, 16, 30),
+            end=dt_at(2, 18, 0),
+            all_day=False,
+            calendar_name="Family",
+            color="green",
+            location="Woodland Park",
+        ),
+        CalendarEvent(
             uid="demo-d3-1",
-            summary="Trash & Recycling Pickup",
+            summary="Trash & Recycling",
             start=datetime.combine(today + timedelta(days=3), time.min, tzinfo=tz),
             end=datetime.combine(today + timedelta(days=4), time.min, tzinfo=tz),
             all_day=True,
@@ -823,13 +823,76 @@ def make_demo_calendar(tz: tzinfo) -> CalendarSnapshot:
         ),
         CalendarEvent(
             uid="demo-d4-1",
-            summary="Flight to Portland (AS 2140)",
+            summary="Flight to Portland",
             start=dt_at(4, 8, 15),
             end=dt_at(4, 9, 25),
             all_day=False,
             calendar_name="Family",
             color="green",
             location="SEA Terminal N",
+        ),
+        CalendarEvent(
+            uid="demo-d6-1",
+            summary="Book Club",
+            start=dt_at(6, 19, 0),
+            end=dt_at(6, 20, 30),
+            all_day=False,
+            calendar_name="Personal",
+            color="cyan",
+        ),
+        CalendarEvent(
+            uid="demo-d8-1",
+            summary="Team Offsite",
+            start=datetime.combine(today + timedelta(days=8), time.min, tzinfo=tz),
+            end=datetime.combine(today + timedelta(days=10), time.min, tzinfo=tz),
+            all_day=True,
+            calendar_name="Work",
+            color="yellow",
+        ),
+        CalendarEvent(
+            uid="demo-d9-1",
+            summary="Pediatrician Checkup",
+            start=dt_at(9, 11, 0),
+            end=dt_at(9, 12, 0),
+            all_day=False,
+            calendar_name="Family",
+            color="green",
+        ),
+        CalendarEvent(
+            uid="demo-d10-1",
+            summary="Trash & Recycling",
+            start=datetime.combine(today + timedelta(days=10), time.min, tzinfo=tz),
+            end=datetime.combine(today + timedelta(days=11), time.min, tzinfo=tz),
+            all_day=True,
+            calendar_name="Home",
+            color="magenta",
+        ),
+        CalendarEvent(
+            uid="demo-d12-1",
+            summary="Date Night",
+            start=dt_at(12, 18, 30),
+            end=dt_at(12, 21, 0),
+            all_day=False,
+            calendar_name="Family",
+            color="green",
+        ),
+        CalendarEvent(
+            uid="demo-d15-1",
+            summary="Quarterly Planning",
+            start=dt_at(15, 9, 30),
+            end=dt_at(15, 11, 30),
+            all_day=False,
+            calendar_name="Work",
+            color="yellow",
+        ),
+        CalendarEvent(
+            uid="demo-d17-1",
+            summary="Alex's Birthday",
+            start=datetime.combine(today + timedelta(days=17), time.min, tzinfo=tz),
+            end=datetime.combine(today + timedelta(days=18), time.min, tzinfo=tz),
+            all_day=True,
+            calendar_name="Family",
+            color="green",
         ),
     )
     return CalendarSnapshot(

@@ -20,7 +20,14 @@ from .art import (
     render_large_temp,
     render_medium_temp,
 )
-from .config import VALID_BORDER_STYLES, VALID_CLOCK_STYLES, VALID_LAYOUTS, VALID_THEMES, AppConfig
+from .config import (
+    VALID_BORDER_STYLES,
+    VALID_CALENDAR_VIEWS,
+    VALID_CLOCK_STYLES,
+    VALID_LAYOUTS,
+    VALID_THEMES,
+    AppConfig,
+)
 from .models import CalendarEvent, CalendarSnapshot, WeatherSnapshot
 from .state import DashboardState, DashboardStore
 from .weather import describe_wmo, wmo_icon_kind
@@ -325,6 +332,7 @@ class CursesCanvas:
 class UIRuntimeState:
     theme: str = "default"
     layout: str = "dashboard"
+    calendar_view: str = "agenda"
     ambient: str = "weather"
     clock_style: str = "sleek"
     border_style: str = "minimal"
@@ -460,6 +468,45 @@ def _group_events_by_day(
         day_events = sorted(buckets[d], key=lambda e: (not e.all_day, e.start, e.summary.lower()))
         result.append((d, day_events))
     return result
+
+
+def build_calendar_grid(
+    events: tuple[CalendarEvent, ...],
+    today: date,
+    weeks: int = 3,
+    week_start: str = "sunday",
+) -> list[list[tuple[date, list[CalendarEvent]]]]:
+    """Build a rolling `weeks` x 7 calendar grid starting from the beginning of `today`'s week."""
+    weeks = max(1, min(6, weeks))
+    offset = (today.weekday() + 1) % 7 if week_start == "sunday" else today.weekday()
+    grid_start = today - timedelta(days=offset)
+    grid_end = grid_start + timedelta(days=weeks * 7 - 1)
+
+    buckets: dict[date, list[CalendarEvent]] = {}
+    for ev in events:
+        if ev.all_day:
+            cur_d = max(grid_start, ev.start.date())
+            end_d = min(grid_end, (ev.end - timedelta(seconds=1)).date())
+            while cur_d <= end_d:
+                buckets.setdefault(cur_d, []).append(ev)
+                cur_d += timedelta(days=1)
+        else:
+            d = ev.start.date()
+            if grid_start <= d <= grid_end:
+                buckets.setdefault(d, []).append(ev)
+
+    rows: list[list[tuple[date, list[CalendarEvent]]]] = []
+    for w_idx in range(weeks):
+        week_row: list[tuple[date, list[CalendarEvent]]] = []
+        for d_idx in range(7):
+            cell_date = grid_start + timedelta(days=w_idx * 7 + d_idx)
+            evs = sorted(
+                buckets.get(cell_date, ()),
+                key=lambda e: (not e.all_day, e.start, e.summary.lower()),
+            )
+            week_row.append((cell_date, evs))
+        rows.append(week_row)
+    return rows
 
 
 def _day_heading(d: date, today: date, ascii_only: bool) -> str:
@@ -785,7 +832,7 @@ def render_dashboard(
             ascii_only=ascii_only,
         )
 
-    # --- 4. Body Left: Structured Calendar Agenda ---
+    # --- 4. Body Left: Structured Calendar Agenda or 7-Column Weekly Grid ---
     if config.calendar.enabled and split_x > 4 and body_bottom_y >= body_top_y:
         cal_w = max(0, split_x - outer_pad - 2)
         _render_calendar_pane(
@@ -802,6 +849,7 @@ def render_dashboard(
             scroll_offset=ui_state.cal_scroll,
             demo=ui_state.demo,
             box=box,
+            calendar_view=ui_state.calendar_view or config.calendar.view,
         )
 
     # --- 5. Body Right: 5-Day Forecast -> Next Hours -> Conditions ---
@@ -1088,9 +1136,10 @@ def _render_calendar_pane(
     scroll_offset: int,
     demo: bool,
     box: BoxChars,
+    calendar_view: str = "agenda",
 ) -> None:
     ascii_only = config.display.ascii_only
-    header = "UPCOMING CALENDAR"
+    header = "CALENDAR" if calendar_view == "grid" else "UPCOMING CALENDAR"
     canvas.put(y0, x0, header, "title")
 
     # Dot-prefixed calendar legend on the right
@@ -1128,6 +1177,20 @@ def _render_calendar_pane(
         for idx, line in enumerate(hints[:avail_rows]):
             style = "accent" if idx == 0 else "dim"
             canvas.put(content_y + idx, x0, _truncate_ascii_safe(line, width, ascii_only), style)
+        return
+
+    if calendar_view == "grid" and width >= 56 and avail_rows >= 8:
+        _render_calendar_grid_curses(
+            canvas=canvas,
+            x0=x0,
+            y0=content_y,
+            width=width,
+            height=avail_rows,
+            calendar=calendar,
+            config=config,
+            now=now,
+            box=box,
+        )
         return
 
     grouped = _group_events_by_day(calendar.events, now.date(), config.calendar.days_ahead)
@@ -1406,7 +1469,7 @@ def _render_status_bar(
     if ui_state.dim_override or is_in_dim_window(now, config.display.dim_start_hour, config.display.dim_end_hour):
         left_meta += f"{sep}Dim"
 
-    keys = "r Refresh  t Theme  l Layout  d Dim  ? Help"
+    keys = "r Refresh  t Theme  l Layout  v View  d Dim  ? Help"
     if not config.display.kiosk_mode:
         keys += "  q Quit"
 
@@ -1432,6 +1495,7 @@ def _render_help_overlay(
         "  r          Refresh weather & calendars now",
         "  t          Cycle theme (default / amber / phosphor / crimson / mono)",
         "  l          Toggle layout (dashboard / bedroom)",
+        "  v          Toggle calendar view (agenda / grid)",
         "  c          Cycle clock style (sleek / block / compact)",
         "  b          Cycle border style (minimal / rounded / box)",
         "  d          Toggle night-dim mode",
@@ -1442,7 +1506,7 @@ def _render_help_overlay(
         "  q          Quit" + (" (disabled in --kiosk)" if config.display.kiosk_mode else ""),
         "",
         f"  Config: {ui_state.config_path or 'built-in defaults'}",
-        f"  Style : layout={ui_state.layout}, theme={ui_state.theme}, clock={ui_state.clock_style}",
+        f"  Style : layout={ui_state.layout}, cal={ui_state.calendar_view}, theme={ui_state.theme}",
     ]
     if state.weather_error:
         lines.append(f"  Wx err: {state.weather_error}")
@@ -1464,6 +1528,82 @@ def _render_help_overlay(
     canvas.put(y0 + box_h - 1, x0, box.bl + (box.h * (box_w - 2)) + box.br, "accent")
 
 
+def _render_calendar_grid_curses(
+    canvas: Canvas,
+    x0: int,
+    y0: int,
+    width: int,
+    height: int,
+    calendar: CalendarSnapshot,
+    config: AppConfig,
+    now: datetime,
+    box: BoxChars,
+) -> None:
+    """Render a compact 7-column weekly block grid in curses mode."""
+    ascii_only = config.display.ascii_only
+    today = now.date()
+    day_names = (
+        ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
+        if config.calendar.week_start == "sunday"
+        else ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+    )
+    col_w = width // 7
+    grid_w = col_w * 7
+    weeks = max(2, min(config.calendar.grid_weeks, max(2, (height - 2) // 4)))
+    row_h = max(3, (height - 1) // weeks)
+
+    # Weekday header bar
+    for c_idx, name in enumerate(day_names):
+        cx = x0 + c_idx * col_w
+        canvas.put(y0, cx + max(0, (col_w - len(name)) // 2), name, "dim")
+
+    grid = build_calendar_grid(calendar.events, today, weeks=weeks, week_start=config.calendar.week_start)
+    for w_idx, week_row in enumerate(grid):
+        ry = y0 + 1 + w_idx * row_h
+        if ry >= y0 + height:
+            break
+        canvas.put(ry, x0, box.h * grid_w, "day_rule")
+        for c_idx, (cell_date, cell_events) in enumerate(week_row):
+            cx = x0 + c_idx * col_w
+            inner_w = max(2, col_w - 2)
+            if c_idx > 0:
+                for sub_y in range(ry + 1, min(y0 + height, ry + row_h)):
+                    canvas.put(sub_y, cx, box.v, "day_rule")
+            if ry + 1 >= y0 + height:
+                continue
+            is_today = cell_date == today
+            is_past = cell_date < today
+            if cell_date.day == 1 or (w_idx == 0 and c_idx == 0):
+                day_lbl = _safe_strftime(datetime.combine(cell_date, datetime.min.time()), "%b %-d")
+            else:
+                day_lbl = str(cell_date.day)
+            if is_today:
+                day_lbl = f"*{day_lbl}*" if ascii_only else f"▸{day_lbl}"
+            day_style = "accent" if is_today else ("past" if is_past else "bold")
+            canvas.put(ry + 1, cx + 1, _truncate_ascii_safe(day_lbl, inner_w, ascii_only), day_style)
+
+            max_ev_lines = max(0, min(y0 + height, ry + row_h) - (ry + 2))
+            if max_ev_lines <= 0:
+                continue
+            show_overflow = len(cell_events) > max_ev_lines
+            display_count = (max_ev_lines - 1) if show_overflow else len(cell_events)
+            for e_idx in range(display_count):
+                ev = cell_events[e_idx]
+                ev_y = ry + 2 + e_idx
+                ev_style = "past" if is_past else (f"allday_{ev.color}" if ev.all_day else f"cal_{ev.color}")
+                prefix = box.allday_mark if ev.all_day else box.bullet
+                canvas.put(ev_y, cx + 1, prefix, ev_style)
+                canvas.put(
+                    ev_y,
+                    cx + 2,
+                    _truncate_ascii_safe(ev.summary, max(1, inner_w - 1), ascii_only),
+                    "past" if is_past else ("bold" if is_today else "normal"),
+                )
+            if show_overflow:
+                rem = len(cell_events) - display_count
+                canvas.put(ry + 2 + display_count, cx + 1, _truncate_ascii_safe(f"+{rem} more", inner_w, ascii_only), "dim")
+
+
 class DashboardRunner:
     """Interactive curses event loop with clean SIGTERM/SIGINT shutdown."""
 
@@ -1480,6 +1620,8 @@ class DashboardRunner:
         self._ui_state = UIRuntimeState(
             theme=config.display.theme,
             layout=config.display.layout,
+            calendar_view=config.calendar.view,
+            ambient=config.display.ambient,
             clock_style=config.display.clock_style,
             border_style=config.display.border_style,
             show_status_bar=config.display.show_status_bar,
@@ -1560,6 +1702,9 @@ class DashboardRunner:
             next_layout = VALID_LAYOUTS[(idx + 1) % len(VALID_LAYOUTS)]
             self._ui_state.layout = next_layout
             self._ui_state.show_status_bar = next_layout != "bedroom"
+        elif key in (ord("v"), ord("V")):
+            idx = VALID_CALENDAR_VIEWS.index(self._ui_state.calendar_view) if self._ui_state.calendar_view in VALID_CALENDAR_VIEWS else 0
+            self._ui_state.calendar_view = VALID_CALENDAR_VIEWS[(idx + 1) % len(VALID_CALENDAR_VIEWS)]
         elif key in (ord("c"), ord("C")):
             idx = VALID_CLOCK_STYLES.index(self._ui_state.clock_style) if self._ui_state.clock_style in VALID_CLOCK_STYLES else 0
             self._ui_state.clock_style = VALID_CLOCK_STYLES[(idx + 1) % len(VALID_CLOCK_STYLES)]

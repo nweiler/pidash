@@ -413,6 +413,99 @@ def test_ambient_config_parsing() -> None:
     assert cfg_clamped.display.ambient_fps == pytest.approx(15.0)
 
 
+def test_calendar_grid_config_builder_and_curses(capsys: pytest.CaptureFixture[str]) -> None:
+    from datetime import date
+
+    from pidash.models import CalendarEvent
+    from pidash.ui import build_calendar_grid
+
+    # Config parsing + clamping for view, grid_weeks, week_start
+    cfg = parse_config_dict({"calendar": {"view": "grid", "grid_weeks": 4, "week_start": "monday"}})
+    assert cfg.calendar.view == "grid"
+    assert cfg.calendar.grid_weeks == 4
+    assert cfg.calendar.week_start == "monday"
+
+    cfg_bad = parse_config_dict({"calendar": {"view": "weird", "grid_weeks": 99, "week_start": "tuesday"}})
+    assert cfg_bad.calendar.view == "agenda"
+    assert cfg_bad.calendar.grid_weeks == 5
+    assert cfg_bad.calendar.week_start == "sunday"
+
+    # Grid builder: Sunday vs Monday start & multi-day all-day spanning
+    today = date(2026, 12, 29)  # Tuesday
+    evs = [
+        CalendarEvent(
+            uid="span-1",
+            summary="Winter Break",
+            start=datetime(2026, 12, 29, 0, 0, tzinfo=TZ_LA),
+            end=datetime(2026, 12, 31, 0, 0, tzinfo=TZ_LA),
+            all_day=True,
+            calendar_name="Family",
+            color="green",
+        ),
+        CalendarEvent(
+            uid="t-1",
+            summary="New Year Brunch",
+            start=datetime(2027, 1, 1, 10, 0, tzinfo=TZ_LA),
+            end=datetime(2027, 1, 1, 11, 30, tzinfo=TZ_LA),
+            all_day=False,
+            calendar_name="Personal",
+            color="cyan",
+        ),
+    ]
+    sun_grid = build_calendar_grid(evs, today, weeks=3, week_start="sunday")
+    assert len(sun_grid) == 3
+    assert all(len(row) == 7 for row in sun_grid)
+    assert sun_grid[0][0][0] == date(2026, 12, 27)  # Sunday
+    assert sun_grid[0][2][0] == date(2026, 12, 29)  # Tuesday
+    # Multi-day all-day event spans Tue Dec 29 and Wed Dec 30 (not Thu Dec 31)
+    assert [e.summary for e in sun_grid[0][2][1]] == ["Winter Break"]
+    assert [e.summary for e in sun_grid[0][3][1]] == ["Winter Break"]
+    assert sun_grid[0][4][1] == []
+    assert [e.summary for e in sun_grid[0][5][1]] == ["New Year Brunch"]
+
+    mon_grid = build_calendar_grid(evs, today, weeks=2, week_start="monday")
+    assert len(mon_grid) == 2
+    assert mon_grid[0][0][0] == date(2026, 12, 28)  # Monday
+
+    # Curses CLI --calendar-view grid --render-once
+    rc = cli_main(["--demo", "--calendar-view", "grid", "--grid-weeks", "3", "--render-once", "--cols", "120", "--rows", "33"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "SUN" in out and "SAT" in out
+    assert "v View" in out
+
+
+def test_framebuffer_calendar_grid_rendering(tmp_path: Path) -> None:
+    pytest.importorskip("PIL")
+    from pidash.fb import render_framebuffer_image
+
+    now = datetime(2026, 12, 29, 11, 42, tzinfo=TZ_LA)
+    state = DashboardState(make_demo_weather(TZ_LA), make_demo_calendar(TZ_LA), None, None, False, False)
+    for weeks in (2, 3, 4, 5):
+        for week_start in ("sunday", "monday"):
+            cfg = AppConfig(calendar=CalendarConfig(view="grid", grid_weeks=weeks, week_start=week_start))
+            img = render_framebuffer_image(1920, 1080, state, cfg, now, UIRuntimeState(calendar_view="grid"))
+            assert img.size == (1920, 1080)
+
+    out_png = tmp_path / "grid.png"
+    rc = cli_main(
+        [
+            "--demo",
+            "--calendar-view",
+            "grid",
+            "--grid-weeks",
+            "3",
+            "--output-png",
+            str(out_png),
+            "--fb-size",
+            "1280x720",
+        ]
+    )
+    assert rc == 0
+    assert out_png.is_file()
+    assert out_png.stat().st_size > 1024
+
+
 def test_cli_check_config_and_render_once(capsys: pytest.CaptureFixture[str]) -> None:
     rc = cli_main(["--check-config"])
     assert rc == 0
@@ -454,8 +547,8 @@ def test_live_curses_pty_under_term_linux() -> None:
                 if b"UPCOMING CALENDAR" in collected:
                     break
         assert b"UPCOMING CALENDAR" in collected
-        # Cycle theme ('t'), toggle bedroom layout ('l'), clock ('c'), border ('b'), dim ('d'), help ('?'), quit ('q')
-        os.write(master_fd, b"tlcbd?q")
+        # Cycle theme ('t'), toggle grid view ('v'), bedroom ('l'), clock ('c'), border ('b'), dim ('d'), help ('?'), quit ('q')
+        os.write(master_fd, b"tvlcbd?q")
         wait_deadline = time.monotonic() + 4.0
         while proc.poll() is None and time.monotonic() < wait_deadline:
             ready, _, _ = select.select([master_fd], [], [], 0.05)

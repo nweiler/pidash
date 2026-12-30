@@ -23,8 +23,8 @@ from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 
 from .ambient import WeatherAmbientEngine
-from .config import VALID_AMBIENT_MODES, VALID_LAYOUTS, VALID_THEMES, AppConfig
-from .models import CalendarEvent, WeatherSnapshot
+from .config import VALID_AMBIENT_MODES, VALID_CALENDAR_VIEWS, VALID_LAYOUTS, VALID_THEMES, AppConfig
+from .models import CalendarEvent, CalendarSnapshot, WeatherSnapshot
 from .state import DashboardState, DashboardStore
 from .ui import (
     UIRuntimeState,
@@ -34,6 +34,7 @@ from .ui import (
     _format_time_short,
     _group_events_by_day,
     _safe_strftime,
+    build_calendar_grid,
     is_in_dim_window,
 )
 from .weather import describe_wmo, wmo_icon_kind
@@ -298,6 +299,19 @@ def _scale_rgb(rgb: tuple[int, int, int], factor: float) -> tuple[int, int, int]
         max(0, min(255, int(round(rgb[0] * factor)))),
         max(0, min(255, int(round(rgb[1] * factor)))),
         max(0, min(255, int(round(rgb[2] * factor)))),
+    )
+
+
+def _blend_rgb(
+    a: tuple[int, int, int],
+    b: tuple[int, int, int],
+    t: float,
+) -> tuple[int, int, int]:
+    t = max(0.0, min(1.0, t))
+    return (
+        int(round(a[0] * (1.0 - t) + b[0] * t)),
+        int(round(a[1] * (1.0 - t) + b[1] * t)),
+        int(round(a[2] * (1.0 - t) + b[2] * t)),
     )
 
 
@@ -682,6 +696,17 @@ def _format_human_time(dt: datetime, clock_24h: bool) -> str:
     return f"{hr}:{dt.minute:02d} {ampm}"
 
 
+def _format_grid_time(dt: datetime, clock_24h: bool) -> str:
+    """Ultra-compact time label for calendar day boxes (e.g. '10a', '6:30p', or '18:30')."""
+    if clock_24h:
+        return dt.strftime("%H:%M")
+    hr = dt.hour % 12 or 12
+    suffix = "a" if dt.hour < 12 else "p"
+    if dt.minute == 0:
+        return f"{hr}{suffix}"
+    return f"{hr}:{dt.minute:02d}{suffix}"
+
+
 def _format_sun_time(hhmm: str, clock_24h: bool) -> str:
     if not hhmm or ":" not in hhmm:
         return hhmm
@@ -720,6 +745,7 @@ def render_ui_overlay_rgba(
 
     theme = ui_state.theme or config.display.theme
     layout = ui_state.layout or config.display.layout
+    calendar_view = ui_state.calendar_view or config.calendar.view
     dimmed = (
         ui_state.dim_override
         if ui_state.dim_override is not None
@@ -732,7 +758,16 @@ def render_ui_overlay_rgba(
     if layout == "bedroom":
         _render_fb_bedroom(overlay, state, config, now, pal, font_reg_path, font_bold_path)
     else:
-        _render_fb_dashboard(overlay, state, config, now, pal, font_reg_path, font_bold_path)
+        _render_fb_dashboard(
+            overlay,
+            state,
+            config,
+            now,
+            pal,
+            font_reg_path,
+            font_bold_path,
+            calendar_view=calendar_view,
+        )
     return overlay, pal, dimmed
 
 
@@ -934,6 +969,7 @@ def _render_fb_dashboard(
     pal: FBPalette,
     font_reg_path: str | None,
     font_bold_path: str | None,
+    calendar_view: str = "agenda",
 ) -> None:
     """Modern wall dashboard (Clock + Now + Hero Weather + Calendar + 5-Day/Hourly Forecast)."""
     w, h = img.size
@@ -1160,7 +1196,7 @@ def _render_fb_dashboard(
                 _draw_text_aligned(draw, rx_end, icon_y + int(44 * sc), f"Feels like {round(cur.apparent_temperature)}°", f_wx_meta, pal.text_muted, align="right")
 
     # =========================================================================
-    # 3. BOTTOM-LEFT CARD: Clean Calendar Agenda with Tinted All-Day Pills
+    # 3. BOTTOM-LEFT CARD: Calendar Agenda or 7-Column Weekly Block Grid
     # =========================================================================
     if config.calendar.enabled and left_w > 0:
         draw_card(pad, body_y, left_w, body_h)
@@ -1169,10 +1205,31 @@ def _render_fb_dashboard(
         cw_in = cx_end - cx0
         cur_y = body_y + int(28 * sc)
 
-        draw.text((cx0, cur_y), "Calendar", font=f_sec, fill=pal.text_primary)
+        title_w = _draw_text_aligned(draw, cx0, cur_y, "Calendar", f_sec, pal.text_primary)
+        cal = state.calendar
+
+        if calendar_view == "grid":
+            grid_preview = build_calendar_grid(
+                cal.events if cal else [],
+                now.date(),
+                weeks=config.calendar.grid_weeks,
+                week_start=config.calendar.week_start,
+            )
+            first_d = grid_preview[0][0][0]
+            last_d = grid_preview[-1][-1][0]
+            if first_d.year == last_d.year and first_d.month == last_d.month:
+                range_lbl = _safe_strftime(datetime.combine(first_d, datetime.min.time()), "%B %Y")
+            elif first_d.year == last_d.year:
+                m1 = _safe_strftime(datetime.combine(first_d, datetime.min.time()), "%b")
+                m2 = _safe_strftime(datetime.combine(last_d, datetime.min.time()), "%b %Y")
+                range_lbl = f"{m1} – {m2}"
+            else:
+                m1 = _safe_strftime(datetime.combine(first_d, datetime.min.time()), "%b %Y")
+                m2 = _safe_strftime(datetime.combine(last_d, datetime.min.time()), "%b %Y")
+                range_lbl = f"{m1} – {m2}"
+            draw.text((cx0 + title_w + int(18 * sc), cur_y + int(6 * sc)), range_lbl, font=f_legend, fill=pal.text_muted)
 
         # Subtle dot-prefixed feed legend on right
-        cal = state.calendar
         if cal and cal.feed_names:
             lx = cx_end
             dot_r = max(4, int(round(5 * sc)))
@@ -1192,6 +1249,22 @@ def _render_fb_dashboard(
         if cal is None:
             msg = "Loading calendars…" if state.refreshing_calendar else (state.calendar_error or "No calendar configured")
             draw.text((cx0, cur_y + int(12 * sc)), msg, font=f_ev_title, fill=pal.text_muted)
+        elif calendar_view == "grid":
+            _render_fb_calendar_grid(
+                img=img,
+                draw=draw,
+                x0=cx0,
+                y0=cur_y - int(8 * sc),
+                width=cw_in,
+                height=max_y - (cur_y - int(8 * sc)),
+                calendar=cal,
+                config=config,
+                now=now,
+                pal=pal,
+                font_reg_path=font_reg_path,
+                font_bold_path=font_bold_path,
+                sc=sc,
+            )
         elif not cal.events:
             draw.text((cx0, cur_y + int(12 * sc)), f"No upcoming events in the next {config.calendar.days_ahead} days.", font=f_ev_title, fill=pal.text_muted)
         else:
@@ -1445,6 +1518,268 @@ def _render_fb_dashboard(
                     draw.text((ix, foot_y + int(28 * sc)), v_lbl, font=f_cond_val, fill=pal.text_secondary)
 
 
+def _render_fb_calendar_grid(
+    img: "Image.Image",
+    draw: "ImageDraw.ImageDraw",
+    x0: int,
+    y0: int,
+    width: int,
+    height: int,
+    calendar: CalendarSnapshot,
+    config: AppConfig,
+    now: datetime,
+    pal: FBPalette,
+    font_reg_path: str | None,
+    font_bold_path: str | None,
+    sc: float,
+) -> None:
+    """Render a modern 7-column x N-week visual block calendar inside the Calendar card."""
+    today = now.date()
+    weeks = max(2, min(5, config.calendar.grid_weeks))
+    week_start = config.calendar.week_start
+    day_names = (
+        ("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT")
+        if week_start == "sunday"
+        else ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
+    )
+    today_col = (today.weekday() + 1) % 7 if week_start == "sunday" else today.weekday()
+
+    # Density tuning so 2, 3, 4, or 5 weeks all stay clean and readable
+    if weeks <= 3:
+        day_num_pt, ev_pt, time_pt, tag_pt = 19, 15, 13, 13
+        pill_h = max(18, int(round(24 * sc)))
+        slot_gap = max(2, int(round(4 * sc)))
+        hdr_band_h = max(28, int(round(36 * sc)))
+    elif weeks == 4:
+        day_num_pt, ev_pt, time_pt, tag_pt = 17, 14, 12, 12
+        pill_h = max(16, int(round(21 * sc)))
+        slot_gap = max(2, int(round(3 * sc)))
+        hdr_band_h = max(24, int(round(31 * sc)))
+    else:
+        day_num_pt, ev_pt, time_pt, tag_pt = 15, 12, 11, 11
+        pill_h = max(14, int(round(18 * sc)))
+        slot_gap = max(1, int(round(2 * sc)))
+        hdr_band_h = max(22, int(round(27 * sc)))
+
+    f_wkday = _make_font(font_bold_path, int(round(14 * sc)))
+    f_day = _make_font(font_bold_path, int(round(day_num_pt * sc)))
+    f_today_lbl = _make_font(font_bold_path, int(round(tag_pt * sc)))
+    f_allday = _make_font(font_bold_path, int(round((ev_pt - 1) * sc)))
+    f_ev_time = _make_font(font_bold_path, int(round(time_pt * sc)))
+    f_ev_title = _make_font(font_reg_path, int(round(ev_pt * sc)))
+    f_ev_title_b = _make_font(font_bold_path, int(round(ev_pt * sc)))
+    f_more = _make_font(font_reg_path, int(round(tag_pt * sc)))
+
+    gap_x = max(4, int(round(8 * sc)))
+    gap_y = max(4, int(round(8 * sc)))
+    cell_radius = max(6, int(round(12 * sc)))
+    cell_pad_x = max(6, int(round(9 * sc)))
+    cell_pad_t = max(5, int(round(7 * sc)))
+    cell_pad_b = max(5, int(round(7 * sc)))
+    wkday_h = max(18, int(round(26 * sc)))
+    is_rgba = img.mode == "RGBA"
+
+    # Weekday header bar
+    for c_idx, dname in enumerate(day_names):
+        col_x1 = x0 + round(c_idx * (width + gap_x) / 7.0)
+        col_x2 = x0 + round((c_idx + 1) * (width + gap_x) / 7.0) - gap_x
+        col_cx = (col_x1 + col_x2) // 2
+        _draw_text_aligned(
+            draw,
+            col_cx,
+            y0 + int(2 * sc),
+            dname,
+            f_wkday,
+            pal.accent if c_idx == today_col else pal.text_muted,
+            align="center",
+        )
+
+    grid_y0 = y0 + wkday_h
+    grid_h = max(80, height - wkday_h)
+    grid = build_calendar_grid(calendar.events, today, weeks=weeks, week_start=week_start)
+
+    past_rgb = _scale_rgb(pal.card, 0.72)
+    upcoming_rgb = _blend_rgb(pal.card, pal.card_border, 0.24)
+    past_border = _scale_rgb(pal.divider, 0.90)
+    past_pill_rgb = _scale_rgb(pal.card, 0.92)
+    now_pill_rgb = _blend_rgb(pal.row_highlight, pal.accent, 0.16)
+
+    for w_idx, week_row in enumerate(grid):
+        ry1 = grid_y0 + round(w_idx * (grid_h + gap_y) / weeks)
+        ry2 = grid_y0 + round((w_idx + 1) * (grid_h + gap_y) / weeks) - gap_y
+        if ry2 <= ry1 + 20:
+            continue
+
+        for c_idx, (cell_date, cell_events) in enumerate(week_row):
+            rx1 = x0 + round(c_idx * (width + gap_x) / 7.0)
+            rx2 = x0 + round((c_idx + 1) * (width + gap_x) / 7.0) - gap_x
+            cell_w = rx2 - rx1
+            if cell_w < 24:
+                continue
+
+            is_today = cell_date == today
+            is_past = cell_date < today
+
+            if is_today:
+                box_fill = (*pal.row_highlight, 242) if is_rgba else pal.row_highlight
+                box_outline = pal.accent
+                box_bw = max(2, int(round(2 * sc)))
+            elif is_past:
+                box_fill = (*past_rgb, 204) if is_rgba else past_rgb
+                box_outline = past_border
+                box_bw = max(1, int(round(1 * sc)))
+            else:
+                box_fill = (*upcoming_rgb, 228) if is_rgba else upcoming_rgb
+                box_outline = pal.card_border
+                box_bw = max(1, int(round(1 * sc)))
+
+            draw.rounded_rectangle(
+                [rx1, ry1, rx2, ry2],
+                radius=cell_radius,
+                fill=box_fill,
+                outline=box_outline,
+                width=box_bw,
+            )
+
+            in_x = rx1 + cell_pad_x
+            in_w = max(12, cell_w - cell_pad_x * 2)
+            show_month = (cell_date.day == 1) or (w_idx == 0 and c_idx == 0)
+            day_txt = (
+                _safe_strftime(datetime.combine(cell_date, datetime.min.time()), "%b %-d")
+                if show_month
+                else str(cell_date.day)
+            )
+
+            if is_today:
+                num_txt = str(cell_date.day)
+                nb = draw.textbbox((0, 0), num_txt, font=f_day)
+                nw, nh = nb[2] - nb[0], nb[3] - nb[1]
+                badge_h = max(nh + int(8 * sc), int(round(24 * sc)))
+                badge_w = max(badge_h, nw + int(14 * sc))
+                bx1 = in_x
+                by1 = ry1 + cell_pad_t - int(1 * sc)
+                draw.rounded_rectangle(
+                    [bx1, by1, bx1 + badge_w, by1 + badge_h],
+                    radius=badge_h // 2,
+                    fill=pal.accent,
+                )
+                draw.text(
+                    (bx1 + (badge_w - nw) // 2 - nb[0], by1 + (badge_h - nh) // 2 - nb[1]),
+                    num_txt,
+                    font=f_day,
+                    fill=pal.bg,
+                )
+                # Quiet "Today" tag right-aligned inside today's box header
+                if in_w - badge_w >= int(48 * sc):
+                    _draw_text_aligned(
+                        draw,
+                        rx2 - cell_pad_x,
+                        by1 + (badge_h - _text_size(draw, "Today", f_today_lbl)[1]) // 2 - int(1 * sc),
+                        "Today",
+                        f_today_lbl,
+                        pal.accent,
+                        align="right",
+                    )
+            else:
+                day_color = pal.text_past if is_past else pal.text_primary
+                if show_month and not is_past and cell_date.day == 1:
+                    # Subtle month accent prefix on the 1st of a new month
+                    mon_str = _safe_strftime(datetime.combine(cell_date, datetime.min.time()), "%b ")
+                    mw = _draw_text_aligned(draw, in_x, ry1 + cell_pad_t, mon_str, f_day, pal.text_secondary)
+                    draw.text((in_x + mw, ry1 + cell_pad_t), str(cell_date.day), font=f_day, fill=pal.text_primary)
+                else:
+                    draw.text((in_x, ry1 + cell_pad_t), day_txt, font=f_day, fill=day_color)
+
+            # Event items inside the day box
+            ev_y = ry1 + hdr_band_h
+            avail_h = (ry2 - cell_pad_b) - ev_y
+            slot_step = pill_h + slot_gap
+            max_slots = max(0, (avail_h + slot_gap) // slot_step)
+            if max_slots <= 0 or not cell_events:
+                continue
+
+            show_overflow = len(cell_events) > max_slots
+            display_count = (max_slots - 1) if (show_overflow and max_slots >= 1) else min(len(cell_events), max_slots)
+
+            for e_idx in range(display_count):
+                ev = cell_events[e_idx]
+                ey = ev_y + e_idx * slot_step
+                fg_c, bg_c = pal.cal_colors.get(ev.color, pal.cal_colors["cyan"])
+                is_now = (not ev.all_day) and (ev.start <= now < ev.end)
+                is_ev_past = is_past or (is_today and (not ev.all_day) and ev.end <= now)
+
+                if ev.all_day:
+                    p_fill = past_pill_rgb if is_ev_past else bg_c
+                    p_fg = pal.text_past if is_ev_past else fg_c
+                    draw.rounded_rectangle(
+                        [in_x, ey, in_x + in_w, ey + pill_h],
+                        radius=max(4, int(round(6 * sc))),
+                        fill=p_fill,
+                    )
+                    lbl = _truncate_px(draw, ev.summary, f_allday, in_w - int(12 * sc))
+                    lb = draw.textbbox((0, 0), lbl, font=f_allday)
+                    lh = lb[3] - lb[1]
+                    draw.text(
+                        (in_x + int(6 * sc) - lb[0], ey + (pill_h - lh) // 2 - lb[1]),
+                        lbl,
+                        font=f_allday,
+                        fill=p_fg,
+                    )
+                else:
+                    if is_now:
+                        draw.rounded_rectangle(
+                            [in_x, ey, in_x + in_w, ey + pill_h],
+                            radius=max(4, int(round(6 * sc))),
+                            fill=now_pill_rgb,
+                        )
+
+                    bar_w = max(3, int(round(3 * sc)))
+                    bar_x = in_x + (int(3 * sc) if is_now else 0)
+                    bar_color = pal.accent if is_now else (pal.text_past if is_ev_past else fg_c)
+                    draw.rounded_rectangle(
+                        [bar_x, ey + int(3 * sc), bar_x + bar_w, ey + pill_h - int(3 * sc)],
+                        radius=bar_w // 2,
+                        fill=bar_color,
+                    )
+
+                    tx = bar_x + bar_w + int(5 * sc)
+                    t_str = _format_grid_time(ev.start, config.display.clock_24h)
+                    t_color = pal.accent if is_now else (pal.text_past if is_ev_past else fg_c)
+                    tb = draw.textbbox((0, 0), t_str, font=f_ev_time)
+                    tw_px, th_px = tb[2] - tb[0], tb[3] - tb[1]
+                    draw.text(
+                        (tx - tb[0], ey + (pill_h - th_px) // 2 - tb[1]),
+                        t_str,
+                        font=f_ev_time,
+                        fill=t_color,
+                    )
+
+                    sum_x = tx + tw_px + int(4 * sc)
+                    sum_max = (in_x + in_w - (int(4 * sc) if is_now else 0)) - sum_x
+                    if sum_max >= int(16 * sc):
+                        s_font = f_ev_title_b if is_now else f_ev_title
+                        s_color = pal.text_primary if not is_ev_past else pal.text_past
+                        s_txt = _truncate_px(draw, ev.summary, s_font, sum_max)
+                        sb = draw.textbbox((0, 0), s_txt, font=s_font)
+                        sh_px = sb[3] - sb[1]
+                        draw.text(
+                            (sum_x - sb[0], ey + (pill_h - sh_px) // 2 - sb[1]),
+                            s_txt,
+                            font=s_font,
+                            fill=s_color,
+                        )
+
+            if show_overflow:
+                rem = len(cell_events) - display_count
+                more_y = ev_y + display_count * slot_step + int(2 * sc)
+                draw.text(
+                    (in_x + int(4 * sc), more_y),
+                    f"+{rem} more",
+                    font=f_more,
+                    fill=pal.text_muted,
+                )
+
+
 # --- Live Framebuffer Event Loop ---
 
 class FramebufferRunner:
@@ -1464,6 +1799,7 @@ class FramebufferRunner:
         self._ui_state = UIRuntimeState(
             theme=config.display.theme,
             layout=config.display.layout,
+            calendar_view=config.calendar.view,
             ambient=config.display.ambient,
             clock_style=config.display.clock_style,
             border_style=config.display.border_style,
@@ -1523,6 +1859,7 @@ class FramebufferRunner:
                     time_bucket,
                     self._ui_state.theme,
                     self._ui_state.layout,
+                    self._ui_state.calendar_view,
                     dimmed,
                     state.weather.fetched_at if state.weather else None,
                     state.calendar.fetched_at if state.calendar else None,
@@ -1598,6 +1935,9 @@ class FramebufferRunner:
         elif low == "l":
             idx = VALID_LAYOUTS.index(self._ui_state.layout) if self._ui_state.layout in VALID_LAYOUTS else 0
             self._ui_state.layout = VALID_LAYOUTS[(idx + 1) % len(VALID_LAYOUTS)]
+        elif low == "v":
+            idx = VALID_CALENDAR_VIEWS.index(self._ui_state.calendar_view) if self._ui_state.calendar_view in VALID_CALENDAR_VIEWS else 0
+            self._ui_state.calendar_view = VALID_CALENDAR_VIEWS[(idx + 1) % len(VALID_CALENDAR_VIEWS)]
         elif low == "a":
             idx = VALID_AMBIENT_MODES.index(self._ui_state.ambient) if self._ui_state.ambient in VALID_AMBIENT_MODES else 0
             self._ui_state.ambient = VALID_AMBIENT_MODES[(idx + 1) % len(VALID_AMBIENT_MODES)]

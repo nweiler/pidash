@@ -12,6 +12,7 @@ from . import __version__
 from .config import (
     VALID_AMBIENT_MODES,
     VALID_BORDER_STYLES,
+    VALID_CALENDAR_VIEWS,
     VALID_CLOCK_STYLES,
     VALID_LAYOUTS,
     VALID_RENDERERS,
@@ -43,6 +44,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--theme", choices=VALID_THEMES, help="Override color theme")
     parser.add_argument("--layout", choices=VALID_LAYOUTS, help="Layout mode: 'dashboard' or 'bedroom' (clock + weather only)")
     parser.add_argument("--bedroom", action="store_true", help="Shortcut for --layout bedroom (huge clock + huge weather, no calendar)")
+    parser.add_argument("--calendar-view", choices=VALID_CALENDAR_VIEWS, help="Calendar view: 'agenda' (list) or 'grid' (7-day weekly blocks)")
+    parser.add_argument("--grid-weeks", type=int, choices=(2, 3, 4, 5), help="Number of weeks to display in calendar grid view (default: 3)")
     parser.add_argument(
         "--renderer",
         choices=VALID_RENDERERS,
@@ -112,7 +115,6 @@ def _resolve_renderer(requested: str, fb_device: str) -> str:
         if not HAS_PIL:
             raise RuntimeError("Framebuffer renderer requires Pillow (install via: sudo apt-get install python3-pil)")
         return "fb"
-    # "auto": use TrueType framebuffer when on a real Linux console with writable /dev/fb0
     if can_use_framebuffer(fb_device, require_linux_console=True):
         return "fb"
     return "curses"
@@ -145,7 +147,12 @@ def main(argv: list[str] | None = None) -> int:
         clock_style=args.clock_style if args.clock_style else config.display.clock_style,
         border_style=args.border_style if args.border_style else config.display.border_style,
     )
-    config = dataclasses.replace(config, display=display)
+    calendar_cfg = dataclasses.replace(
+        config.calendar,
+        view=args.calendar_view if args.calendar_view else config.calendar.view,
+        grid_weeks=args.grid_weeks if args.grid_weeks else config.calendar.grid_weeks,
+    )
+    config = dataclasses.replace(config, display=display, calendar=calendar_cfg)
     tz = resolve_timezone(config.timezone)
 
     if args.check_config:
@@ -164,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(
             f"Calendars   : enabled={config.calendar.enabled and config.display.layout != 'bedroom'}, "
+            f"view={config.calendar.view} (grid_weeks={config.calendar.grid_weeks}, week_start={config.calendar.week_start}), "
             f"feeds={len(config.calendar.feeds)}, days_ahead={config.calendar.days_ahead}"
         )
         for feed in config.calendar.feeds:
@@ -181,6 +189,7 @@ def main(argv: list[str] | None = None) -> int:
         ui_state = UIRuntimeState(
             theme=config.display.theme,
             layout=config.display.layout,
+            calendar_view=config.calendar.view,
             ambient=config.display.ambient,
             clock_style=config.display.clock_style,
             border_style=config.display.border_style,
@@ -201,6 +210,8 @@ def main(argv: list[str] | None = None) -> int:
         ui_state = UIRuntimeState(
             theme=config.display.theme,
             layout=config.display.layout,
+            calendar_view=config.calendar.view,
+            ambient=config.display.ambient,
             clock_style=config.display.clock_style,
             border_style=config.display.border_style,
             show_status_bar=config.display.show_status_bar,

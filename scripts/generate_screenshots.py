@@ -468,6 +468,15 @@ def _sample_calendar(now: datetime) -> CalendarSnapshot:
 
     events = (
         CalendarEvent(
+            uid="ev-0",
+            summary="Sunday Brunch",
+            start=dt(-1, 10, 30),
+            end=dt(-1, 12, 0),
+            all_day=False,
+            calendar_name="Family",
+            color="green",
+        ),
+        CalendarEvent(
             uid="ev-1",
             summary="Winter Break",
             start=datetime.combine(today, time.min, tzinfo=TZ),
@@ -562,6 +571,96 @@ def _sample_calendar(now: datetime) -> CalendarSnapshot:
             calendar_name="Family",
             color="green",
             location="SEA Terminal N",
+        ),
+        CalendarEvent(
+            uid="ev-11",
+            summary="Book Club",
+            start=dt(4, 19, 0),
+            end=dt(4, 20, 30),
+            all_day=False,
+            calendar_name="Personal",
+            color="cyan",
+        ),
+        CalendarEvent(
+            uid="ev-12",
+            summary="Team Offsite",
+            start=datetime.combine(today + timedelta(days=6), time.min, tzinfo=TZ),
+            end=datetime.combine(today + timedelta(days=8), time.min, tzinfo=TZ),
+            all_day=True,
+            calendar_name="Work",
+            color="yellow",
+        ),
+        CalendarEvent(
+            uid="ev-13",
+            summary="Piano Lesson",
+            start=dt(6, 15, 30),
+            end=dt(6, 16, 30),
+            all_day=False,
+            calendar_name="Family",
+            color="green",
+        ),
+        CalendarEvent(
+            uid="ev-14",
+            summary="Pediatrician",
+            start=dt(8, 9, 0),
+            end=dt(8, 10, 0),
+            all_day=False,
+            calendar_name="Family",
+            color="green",
+        ),
+        CalendarEvent(
+            uid="ev-15",
+            summary="Trash & Recycling",
+            start=datetime.combine(today + timedelta(days=9), time.min, tzinfo=TZ),
+            end=datetime.combine(today + timedelta(days=10), time.min, tzinfo=TZ),
+            all_day=True,
+            calendar_name="Home",
+            color="magenta",
+        ),
+        CalendarEvent(
+            uid="ev-16",
+            summary="Date Night",
+            start=dt(10, 19, 0),
+            end=dt(10, 21, 30),
+            all_day=False,
+            calendar_name="Family",
+            color="green",
+        ),
+        CalendarEvent(
+            uid="ev-17",
+            summary="Q1 Planning",
+            start=dt(13, 10, 0),
+            end=dt(13, 11, 30),
+            all_day=False,
+            calendar_name="Work",
+            color="yellow",
+        ),
+        CalendarEvent(
+            uid="ev-18",
+            summary="Gym",
+            start=dt(14, 17, 30),
+            end=dt(14, 18, 30),
+            all_day=False,
+            calendar_name="Personal",
+            color="cyan",
+        ),
+        CalendarEvent(
+            uid="ev-19",
+            summary="Alex's Birthday",
+            start=datetime.combine(today + timedelta(days=16), time.min, tzinfo=TZ),
+            end=datetime.combine(today + timedelta(days=17), time.min, tzinfo=TZ),
+            all_day=True,
+            calendar_name="Family",
+            color="green",
+        ),
+        CalendarEvent(
+            uid="ev-20",
+            summary="Dinner w/ Sam",
+            start=dt(17, 18, 30),
+            end=dt(17, 20, 0),
+            all_day=False,
+            calendar_name="Personal",
+            color="cyan",
         ),
     )
     return CalendarSnapshot(
@@ -845,6 +944,25 @@ def generate_all() -> None:
             "now": datetime(2026, 12, 27, 11, 42, tzinfo=TZ),
             "theme": "default",
             "layout": "dashboard",
+            "calendar_view": "agenda",
+            "clock_24h": False,
+            "dimmed": False,
+            "units": "imperial",
+            "location": "Seattle, WA",
+            "code": 2,
+            "temp": 52.0,
+            "feels": 49.0,
+            "humidity": 64,
+            "wind": 7.0,
+            "is_day": True,
+        },
+        {
+            "filename": "fb-dashboard-grid.png",
+            "now": datetime(2026, 12, 29, 11, 42, tzinfo=TZ),
+            "theme": "default",
+            "layout": "dashboard",
+            "calendar_view": "grid",
+            "grid_weeks": 3,
             "clock_24h": False,
             "dimmed": False,
             "units": "imperial",
@@ -861,6 +979,7 @@ def generate_all() -> None:
             "now": datetime(2026, 12, 27, 19, 15, tzinfo=TZ),
             "theme": "amber",
             "layout": "dashboard",
+            "calendar_view": "agenda",
             "clock_24h": False,
             "dimmed": False,
             "units": "imperial",
@@ -909,6 +1028,8 @@ def generate_all() -> None:
     for spec in fb_specs:
         now = spec["now"]
         layout = spec["layout"]
+        cal_view = spec.get("calendar_view", "agenda")
+        grid_weeks = spec.get("grid_weeks", 3)
         cfg = AppConfig(
             timezone="America/Los_Angeles",
             display=DisplayConfig(
@@ -925,6 +1046,8 @@ def generate_all() -> None:
             calendar=CalendarConfig(
                 enabled=layout != "bedroom",
                 days_ahead=10,
+                view=cal_view,
+                grid_weeks=grid_weeks,
                 feeds=(
                     CalendarFeedConfig("Personal", "https://example.com/personal.ics", "cyan"),
                     CalendarFeedConfig("Family", "https://example.com/family.ics", "green"),
@@ -954,6 +1077,7 @@ def generate_all() -> None:
         ui_state = UIRuntimeState(
             theme=spec["theme"],
             layout=layout,
+            calendar_view=cal_view,
             ambient="weather",
             dim_override=True if spec["dimmed"] else None,
             show_status_bar=False,

@@ -19,6 +19,8 @@ VALID_THEMES = ("default", "amber", "phosphor", "crimson", "mono")
 VALID_LAYOUTS = ("dashboard", "bedroom")
 VALID_RENDERERS = ("auto", "fb", "curses")
 VALID_AMBIENT_MODES = ("weather", "off")
+VALID_CALENDAR_VIEWS = ("agenda", "grid")
+VALID_WEEK_STARTS = ("sunday", "monday")
 VALID_CLOCK_STYLES = ("sleek", "block", "compact")
 VALID_BORDER_STYLES = ("minimal", "rounded", "box")
 
@@ -67,8 +69,11 @@ class CalendarFeedConfig:
 @dataclass(frozen=True)
 class CalendarConfig:
     enabled: bool = True
+    view: str = "agenda"  # "agenda" (day-grouped list) or "grid" (7-column weekly blocks)
+    grid_weeks: int = 3  # Number of week rows in grid view (2..5)
+    week_start: str = "sunday"  # "sunday" or "monday"
     days_ahead: int = 10
-    max_events: int = 40
+    max_events: int = 80
     refresh_minutes: int = 10
     feeds: tuple[CalendarFeedConfig, ...] = field(default_factory=tuple)
 
@@ -208,6 +213,13 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
     )
 
     cal_raw = raw.get("calendar", {}) if isinstance(raw.get("calendar"), dict) else {}
+    cal_view = str(cal_raw.get("view", "agenda")).lower()
+    if cal_view not in VALID_CALENDAR_VIEWS:
+        cal_view = "agenda"
+    grid_weeks = max(2, min(5, int(cal_raw.get("grid_weeks", 3))))
+    week_start = str(cal_raw.get("week_start", "sunday")).lower()
+    if week_start not in VALID_WEEK_STARTS:
+        week_start = "sunday"
     feeds_raw = cal_raw.get("feeds", [])
     feeds: list[CalendarFeedConfig] = []
     if isinstance(feeds_raw, list):
@@ -226,8 +238,11 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
             )
     calendar = CalendarConfig(
         enabled=bool(cal_raw.get("enabled", True)),
+        view=cal_view,
+        grid_weeks=grid_weeks,
+        week_start=week_start,
         days_ahead=max(1, min(60, int(cal_raw.get("days_ahead", 10)))),
-        max_events=max(5, min(200, int(cal_raw.get("max_events", 40)))),
+        max_events=max(5, min(300, int(cal_raw.get("max_events", 80)))),
         refresh_minutes=max(1, int(cal_raw.get("refresh_minutes", 10))),
         feeds=tuple(feeds),
     )

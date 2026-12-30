@@ -75,8 +75,13 @@ refresh_minutes = 15
 
 [calendar]
 enabled = true
+# Calendar layout: "agenda" (day-grouped list) or "grid" (7-column weekly block calendar)
+# Press 'v' live to toggle between agenda and grid.
+view = "agenda"
+grid_weeks = 3         # Number of weekly rows shown in "grid" view (2 to 5)
+week_start = "sunday"  # "sunday" or "monday"
 days_ahead = 10
-max_events = 40
+max_events = 80
 refresh_minutes = 10
 
 # Add one [[calendar.feeds]] block per iCalendar (.ics) feed.

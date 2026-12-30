@@ -9,12 +9,19 @@ On a Raspberry Pi HDMI display, `pidash` renders crisp, anti-aliased **TrueType 
 ## Features
 
 - **Modern TrueType Framebuffer UI (`/dev/fb0` in `multi-user.target`)**: Anti-aliased sans-serif typography, smooth 2×-supersampled vector weather icons, subtle frosted rounded cards, tinted all-day event pills, and Apple-Weather-style weekly temperature range bars—all without X11, Wayland, or a browser.
+- **Agenda or 7-Column Weekly Block Calendar (`--calendar-view grid`)**: Switch between a day-grouped agenda list and a visual **7-day × 2–5 week block calendar** (Sunday or Monday start, Today badge, dimmed past days, tinted all-day pills, and live `v` key toggle).
 - **Subtle Weather-Reactive Ambient Motion**: Gentle, low-CPU (~6 FPS) background motion matched to live weather—softly swaying snowflakes, delicate diagonal rain streaks, twinkling clear-night stars with a rare shooting star, warm sunlit dust motes, or drifting mist wisps (automatically softens during Night-Dim; toggle anytime with `a` or `--ambient off`).
 - **Bedroom Bedside Mode (`--bedroom`)**: A zero-stress bedside layout with a **massive bold clock**, quiet date, and **huge weather**—no calendar, no looming events, no hotkey bar, plus a sleep-safe **`crimson`** night-vision theme (zero blue light).
-- **Live `NOW` Progress & Structured Calendar**: Pure-Python RFC 5545 `.ics` parser (Google Calendar, Apple iCloud `webcal://`, Outlook/M365 with Windows timezones, local files, full `RRULE`/`EXDATE`/`RECURRENCE-ID`) that dims completed events today, highlights what's happening `NOW` with a live progress bar, and shows a quiet countdown to your next event.
+- **Live `NOW` Progress & Multi-Feed iCal**: Pure-Python RFC 5545 `.ics` parser (Google Calendar, Apple iCloud `webcal://`, Outlook/M365 with Windows timezones, local files, full `RRULE`/`EXDATE`/`RECURRENCE-ID`) that dims completed events today, highlights what's happening `NOW` with a live progress bar, and shows a quiet countdown to your next event.
 - **Free Weather with No API Key**: Powered by [Open-Meteo](https://open-meteo.com/) (optional automatic city geocoding, imperial/metric, current + hourly + 5-day forecast).
 - **Automatic `curses` Fallback**: Over SSH (or with `--renderer curses`), seamlessly drops to a zero-dependency stdlib `curses` TUI.
 - **Built for Unattended Pi Displays**: Non-blocking background refreshes, atomic disk cache for offline resilience, 5 themes (`default`, `amber`, `phosphor`, `crimson`, `mono`), scheduled Night-Dim mode, `--kiosk` mode, and a ready-to-use `systemd` unit for `tty1`.
+
+## 7-Column Visual Block Calendar (`--calendar-view grid`)
+
+Prefer a traditional wall-calendar grid over an agenda list? Set `view = "grid"` under `[calendar]` (2–5 weeks, Sunday or Monday start) or press `v` anytime to switch live:
+
+![pidash 7-column visual block calendar dashboard](docs/screenshots/fb-dashboard-grid.png)
 
 ## Bedroom Mode (`--bedroom`)
 
@@ -38,12 +45,15 @@ Run immediately with sample weather and calendar events — no config or network
 # Auto-selects TrueType /dev/fb0 on Pi tty1, or curses in a terminal/SSH
 python3 -m pidash --demo
 
+# 7-column weekly block calendar (3 weeks default, or 2–5 via --grid-weeks)
+python3 -m pidash --demo --calendar-view grid --grid-weeks 3
+
 # Bedroom bedside mode (huge clock + huge weather, no calendar)
 python3 -m pidash --demo --bedroom
 python3 -m pidash --demo --bedroom --theme crimson
 
 # Render a 1920x1080 TrueType preview PNG anywhere (no /dev/fb0 needed)
-python3 -m pidash --demo --output-png /tmp/preview.png
+python3 -m pidash --demo --calendar-view grid --output-png /tmp/preview-grid.png
 python3 -m pidash --demo --bedroom --theme crimson --output-png /tmp/bedroom.png
 ```
 
@@ -54,6 +64,7 @@ python3 -m pidash --demo --bedroom --theme crimson --output-png /tmp/bedroom.png
 | `r` | Refresh weather & calendar feeds now |
 | `t` | Cycle color theme (`default` / `amber` / `phosphor` / `crimson` / `mono`) |
 | `l` | Toggle layout (`dashboard` / `bedroom`) |
+| `v` | Toggle calendar view (`agenda` / `grid`) |
 | `a` | *(framebuffer mode)* Toggle weather-reactive ambient motion (`weather` / `off`) |
 | `d` | Toggle night-dim mode |
 | `c` / `b` / `s` | *(curses mode)* Cycle clock style, border style, or toggle status bar |
@@ -87,6 +98,9 @@ units = "imperial"     # or "metric"
 
 [calendar]
 enabled = true
+view = "agenda"        # or "grid" (7-column weekly blocks)
+grid_weeks = 3         # 2 to 5 weekly rows in grid view
+week_start = "sunday"  # or "monday"
 days_ahead = 10
 
 [[calendar.feeds]]
