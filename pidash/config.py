@@ -17,7 +17,7 @@ except ModuleNotFoundError:  # pragma: no cover
 VALID_COLORS = ("cyan", "green", "yellow", "magenta", "blue", "red", "white")
 VALID_THEMES = ("default", "amber", "phosphor", "crimson", "mono")
 VALID_LAYOUTS = ("dashboard", "bedroom")
-VALID_RENDERERS = ("auto", "fb", "curses")
+VALID_RENDERERS = ("auto", "fb", "window", "curses")
 VALID_AMBIENT_MODES = ("weather", "off")
 VALID_CALENDAR_VIEWS = ("agenda", "grid")
 VALID_WEEK_STARTS = ("sunday", "monday")
@@ -32,9 +32,9 @@ class DisplayConfig:
     date_format: str = "%A, %B %-d, %Y"
     theme: str = "default"
     layout: str = "dashboard"
-    renderer: str = "auto"  # "auto" (fb on /dev/tty* if /dev/fb0 available, else curses), "fb", or "curses"
+    renderer: str = "auto"  # "auto" (fb on Pi tty, window on Windows/macOS, curses on SSH), "fb", "window", or "curses"
     ambient: str = "weather"  # "weather" (subtle weather-reactive backdrop motion) or "off"
-    ambient_fps: float = 6.0  # Gentle low-CPU animation frame rate for framebuffer mode
+    ambient_fps: float = 6.0  # Gentle low-CPU animation frame rate for framebuffer / window modes
     fb_device: str = "/dev/fb0"
     font_regular: str = ""
     font_bold: str = ""
@@ -93,9 +93,12 @@ def default_config_paths() -> list[Path]:
     env_path = os.environ.get("PIDASH_CONFIG")
     if env_path:
         paths.append(Path(env_path).expanduser())
+    paths.append(Path.cwd() / "config.toml")
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        paths.append(Path(appdata) / "pidash" / "config.toml")
     paths.extend(
         [
-            Path.cwd() / "config.toml",
             Path.home() / ".config" / "pidash" / "config.toml",
             Path("/etc/pidash/config.toml"),
         ]

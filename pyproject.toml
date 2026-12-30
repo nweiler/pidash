@@ -5,13 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pidash"
 version = "0.1.0"
-description = "Lightweight curses wall dashboard for Raspberry Pi OS Lite (multi-user.target)"
+description = "Lightweight wall & bedroom dashboard for Raspberry Pi (framebuffer/curses) and Windows/Desktop"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
 
 [project.optional-dependencies]
 fb = ["pillow>=10.0"]
+window = ["pillow>=10.0", "tzdata>=2024.1; sys_platform == 'win32'"]
 
 [project.scripts]
 pidash = "pidash.cli:main"

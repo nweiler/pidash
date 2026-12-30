@@ -506,6 +506,67 @@ def test_framebuffer_calendar_grid_rendering(tmp_path: Path) -> None:
     assert out_png.stat().st_size > 1024
 
 
+def test_window_renderer_and_windows_support(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from pidash import cli as cli_mod
+    from pidash.config import default_config_paths
+    from pidash.fb import _platform_font_candidates
+    from pidash.window import WindowRunner
+
+    # 1. Config parses renderer="window" and checks %APPDATA%\pidash\config.toml
+    cfg = parse_config_dict({"display": {"renderer": "window"}})
+    assert cfg.display.renderer == "window"
+
+    fake_appdata = tmp_path / "AppData" / "Roaming"
+    monkeypatch.setenv("APPDATA", str(fake_appdata))
+    paths = default_config_paths()
+    assert (fake_appdata / "pidash" / "config.toml") in paths
+
+    # 2. Windows font candidates prioritize Segoe UI from %WINDIR%\Fonts
+    fake_win = tmp_path / "Windows"
+    monkeypatch.setenv("WINDIR", str(fake_win))
+    reg_cands = _platform_font_candidates(bold=False)
+    bold_cands = _platform_font_candidates(bold=True)
+    assert reg_cands[0].endswith("segoeui.ttf")
+    assert bold_cands[0].endswith("segoeuib.ttf")
+
+    # 3. Auto-renderer selects "window" on Windows when window backend is available
+    monkeypatch.setattr(cli_mod, "can_use_framebuffer", lambda *_a, **_kw: False)
+    monkeypatch.setattr(cli_mod, "can_use_window", lambda: True)
+    assert cli_mod._resolve_renderer("auto", "/dev/fb0", platform="win32") == "window"
+    assert cli_mod._resolve_renderer("auto", "/dev/fb0", platform="darwin") == "window"
+
+    # 4. WindowRunner keyboard controls & kiosk mode behavior (no display required)
+    runner = WindowRunner(AppConfig(), TZ_LA, demo=True, fullscreen=True)
+    assert runner._handle_key("v", "v") == "redraw"
+    assert runner._ui_state.calendar_view == "grid"
+    assert runner._handle_key("v", "v") == "redraw"
+    assert runner._ui_state.calendar_view == "agenda"
+    assert runner._handle_key("t", "t") == "redraw"
+    assert runner._ui_state.theme == "amber"
+    assert runner._handle_key("l", "l") == "redraw"
+    assert runner._ui_state.layout == "bedroom"
+    assert runner._handle_key("a", "a") == "redraw"
+    assert runner._ui_state.ambient == "off"
+    assert runner._handle_key("d", "d") == "redraw"
+    assert runner._ui_state.dim_override is True
+    assert runner._handle_key("F11", "") == "toggle_fullscreen"
+    assert runner._fullscreen is False
+    assert runner._handle_key("F11", "") == "toggle_fullscreen"
+    assert runner._fullscreen is True
+    # Escape exits fullscreen first, then quits when windowed
+    assert runner._handle_key("Escape", "") == "toggle_fullscreen"
+    assert runner._fullscreen is False
+    assert runner._handle_key("Escape", "") == "quit"
+    assert runner._should_exit is True
+
+    # Kiosk mode ignores q and Escape
+    kiosk_cfg = parse_config_dict({"display": {"kiosk_mode": True}})
+    kiosk_runner = WindowRunner(kiosk_cfg, TZ_LA, demo=True, fullscreen=True)
+    assert kiosk_runner._handle_key("q", "q") is None
+    assert kiosk_runner._handle_key("Escape", "") is None
+    assert kiosk_runner._should_exit is False
+
+
 def test_cli_check_config_and_render_once(capsys: pytest.CaptureFixture[str]) -> None:
     rc = cli_main(["--check-config"])
     assert rc == 0

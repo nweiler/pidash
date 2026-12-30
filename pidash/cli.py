@@ -28,14 +28,15 @@ from .fb import (
 from .ical import fetch_calendars, make_demo_calendar
 from .models import resolve_timezone
 from .state import DashboardState
-from .ui import DashboardRunner, TextBufferCanvas, UIRuntimeState, render_dashboard
+from .ui import HAS_CURSES, DashboardRunner, TextBufferCanvas, UIRuntimeState, render_dashboard
 from .weather import fetch_weather, make_demo_weather
+from .window import HAS_IMAGETK, HAS_TK, WindowRunner, can_use_window
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="pidash",
-        description="Lightweight wall & bedroom dashboard for Raspberry Pi OS Lite (multi-user.target).",
+        description="Lightweight wall & bedroom dashboard for Raspberry Pi (framebuffer/curses) and Windows/Desktop.",
     )
     parser.add_argument("-c", "--config", metavar="PATH", help="Path to TOML or JSON configuration file")
     parser.add_argument("--demo", action="store_true", help="Run with built-in sample weather and calendar data")
@@ -49,7 +50,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--renderer",
         choices=VALID_RENDERERS,
-        help="Display backend: 'auto' (TrueType /dev/fb0 on console, curses over SSH), 'fb', or 'curses'",
+        help="Display backend: 'auto' (/dev/fb0 on Pi tty, native window on Windows/macOS, curses on SSH), 'fb', 'window', or 'curses'",
+    )
+    parser.add_argument(
+        "--windowed",
+        action="store_true",
+        help="Start the native desktop window renderer in a resizable window instead of borderless fullscreen",
     )
     parser.add_argument("--ambient", choices=VALID_AMBIENT_MODES, help="Ambient background motion: 'weather' or 'off'")
     parser.add_argument("--fb-device", metavar="PATH", help="Linux framebuffer device path (default: /dev/fb0)")
@@ -66,7 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="Render a single TrueType framebuffer frame to a PNG file and exit",
     )
-    parser.add_argument("--fb-size", default="1920x1080", help="Resolution WxH for --output-png (default: 1920x1080)")
+    parser.add_argument("--fb-size", default="1920x1080", help="Resolution WxH for --output-png or --windowed (default: 1920x1080)")
     parser.add_argument("--cols", type=int, default=120, help="Width in columns for --render-once (default: 120)")
     parser.add_argument("--rows", type=int, default=33, help="Height in rows for --render-once (default: 33)")
     parser.add_argument("--version", action="version", version=f"pidash {__version__}")
@@ -108,16 +114,40 @@ def _load_snapshot_once(config, tz, demo: bool, now: datetime) -> DashboardState
     return DashboardState(wx, cal, wx_err, cal_err, False, False)
 
 
-def _resolve_renderer(requested: str, fb_device: str) -> str:
+def _resolve_renderer(requested: str, fb_device: str, platform: str | None = None) -> str:
+    plat = platform or sys.platform
     if requested == "curses":
+        if not HAS_CURSES:
+            raise RuntimeError("curses renderer is not available on this platform; use '--renderer window' instead")
         return "curses"
     if requested == "fb":
         if not HAS_PIL:
             raise RuntimeError("Framebuffer renderer requires Pillow (install via: sudo apt-get install python3-pil)")
         return "fb"
+    if requested == "window":
+        if not (HAS_PIL and HAS_IMAGETK):
+            raise RuntimeError("Window renderer requires Pillow (install via: pip install pillow)")
+        if not HAS_TK:
+            raise RuntimeError("Window renderer requires Python tkinter")
+        return "window"
+
+    # Auto-detection: Linux console /dev/fb0 -> native desktop window on Windows/macOS -> curses fallback
     if can_use_framebuffer(fb_device, require_linux_console=True):
         return "fb"
-    return "curses"
+    if plat in ("win32", "darwin"):
+        if can_use_window():
+            return "window"
+        if not HAS_PIL:
+            raise RuntimeError(
+                "Desktop window renderer requires Pillow. Install with: pip install pillow tzdata"
+            )
+        if not HAS_TK:
+            raise RuntimeError("Desktop window renderer requires Python tkinter")
+    if HAS_CURSES:
+        return "curses"
+    if can_use_window():
+        return "window"
+    raise RuntimeError("No display backend available (install Pillow for '--renderer window')")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -133,11 +163,12 @@ def main(argv: list[str] | None = None) -> int:
     chosen_layout = "bedroom" if args.bedroom else (args.layout if args.layout else config.display.layout)
     switched_to_bedroom = chosen_layout == "bedroom" and config.display.layout != "bedroom"
     show_status_bar = False if switched_to_bedroom else config.display.show_status_bar
+    requested_renderer = "window" if (args.windowed and not args.renderer) else (args.renderer if args.renderer else config.display.renderer)
 
     display = dataclasses.replace(
         config.display,
         layout=chosen_layout,
-        renderer=args.renderer if args.renderer else config.display.renderer,
+        renderer=requested_renderer,
         ambient=args.ambient if args.ambient else config.display.ambient,
         fb_device=args.fb_device if args.fb_device else config.display.fb_device,
         show_status_bar=show_status_bar,
@@ -157,12 +188,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.check_config:
         fb_ready = can_use_framebuffer(config.display.fb_device, require_linux_console=False)
+        win_ready = can_use_window()
         print(f"pidash {__version__}")
         print(f"Config file : {config_path or '(none — using defaults)'}")
         print(f"Timezone    : {config.timezone} -> {tz}")
         print(
             f"Display     : layout={config.display.layout}, renderer={config.display.renderer} "
-            f"(pil={HAS_PIL}, fb_writable={fb_ready}), ambient={config.display.ambient}@{config.display.ambient_fps:g}fps, "
+            f"(pil={HAS_PIL}, fb_writable={fb_ready}, window_ready={win_ready}), "
+            f"ambient={config.display.ambient}@{config.display.ambient_fps:g}fps, "
             f"theme={config.display.theme}, kiosk={config.display.kiosk_mode}"
         )
         print(
@@ -231,6 +264,22 @@ def main(argv: list[str] | None = None) -> int:
 
     if active_renderer == "fb":
         runner = FramebufferRunner(config=config, tz=tz, demo=args.demo, config_path=config_path)
+    elif active_renderer == "window":
+        win_size = (1280, 720)
+        if args.windowed and args.fb_size != "1920x1080":
+            try:
+                win_size = _parse_fb_size(args.fb_size)
+            except ValueError as exc:
+                print(f"pidash: {exc}", file=sys.stderr)
+                return 2
+        runner = WindowRunner(
+            config=config,
+            tz=tz,
+            demo=args.demo,
+            config_path=config_path,
+            fullscreen=not args.windowed,
+            window_size=win_size,
+        )
     else:
         runner = DashboardRunner(config=config, tz=tz, demo=args.demo, config_path=config_path)
     runner.run()

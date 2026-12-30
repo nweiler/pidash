@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
-import curses
 import signal
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
+
+try:
+    import curses
+
+    HAS_CURSES = True
+except ImportError:  # pragma: no cover
+    curses = None  # type: ignore[assignment]
+    HAS_CURSES = False
 
 from .art import (
     BoxChars,
@@ -358,7 +365,11 @@ def _safe_strftime(dt: datetime, fmt: str) -> str:
     try:
         return dt.strftime(fmt)
     except ValueError:
-        return dt.strftime(fmt.replace("%-", "%"))
+        try:
+            # Windows MSVC uses %#d / %#I instead of glibc %-d / %-I
+            return dt.strftime(fmt.replace("%-", "%#"))
+        except ValueError:
+            return dt.strftime(fmt.replace("%-", "%"))
 
 
 def _truncate_ascii_safe(text: str, width: int, ascii_only: bool) -> str:
@@ -1631,6 +1642,11 @@ class DashboardRunner:
         self._should_exit = False
 
     def run(self) -> None:
+        if not HAS_CURSES:
+            raise RuntimeError(
+                "curses renderer is not available on this platform. "
+                "Use '--renderer window' (requires Pillow) or install windows-curses."
+            )
         prev_sigterm = signal.getsignal(signal.SIGTERM)
         prev_sigint = signal.getsignal(signal.SIGINT)
 

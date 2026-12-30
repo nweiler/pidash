@@ -65,8 +65,9 @@ python3 -m pidash --demo --bedroom --theme crimson --output-png /tmp/bedroom.png
 | `t` | Cycle color theme (`default` / `amber` / `phosphor` / `crimson` / `mono`) |
 | `l` | Toggle layout (`dashboard` / `bedroom`) |
 | `v` | Toggle calendar view (`agenda` / `grid`) |
-| `a` | *(framebuffer mode)* Toggle weather-reactive ambient motion (`weather` / `off`) |
+| `a` | *(framebuffer & window modes)* Toggle weather-reactive ambient motion (`weather` / `off`) |
 | `d` | Toggle night-dim mode |
+| `F11` / `Esc` | *(window mode)* Toggle borderless fullscreen / exit fullscreen |
 | `c` / `b` / `s` | *(curses mode)* Cycle clock style, border style, or toggle status bar |
 | `↑` / `↓` or `j` / `k` | *(curses mode)* Scroll calendar agenda |
 | `?` / `h` | *(curses mode)* Toggle help & diagnostics overlay |
@@ -74,7 +75,7 @@ python3 -m pidash --demo --bedroom --theme crimson --output-png /tmp/bedroom.png
 
 ## Configuration
 
-Copy [`config.example.toml`](config.example.toml) to `~/.config/pidash/config.toml` (or `/etc/pidash/config.toml` for the `systemd` service) and edit:
+Copy [`config.example.toml`](config.example.toml) to `/etc/pidash/config.toml` (Pi systemd service), `~/.config/pidash/config.toml` (Linux/macOS), or `%APPDATA%\pidash\config.toml` (Windows) and edit:
 
 ```toml
 [general]
@@ -82,9 +83,9 @@ timezone = "local"
 
 [display]
 layout = "dashboard"   # or "bedroom"
-renderer = "auto"      # "auto" (/dev/fb0 on console, curses on SSH), "fb", or "curses"
+renderer = "auto"      # "auto" (/dev/fb0 on Pi tty, native window on Windows/macOS, curses on SSH), "fb", "window", or "curses"
 ambient = "weather"    # "weather" (subtle weather-reactive motion) or "off"
-ambient_fps = 6.0      # Gentle low-CPU frame rate for framebuffer mode
+ambient_fps = 6.0      # Gentle low-CPU frame rate for framebuffer / window modes
 theme = "default"      # "default", "amber", "phosphor", "crimson", or "mono"
 # dim_start_hour = 22
 # dim_end_hour = 6
@@ -124,6 +125,33 @@ python3 -m pidash --check-config --config /etc/pidash/config.toml
 - **Google Calendar**: Settings → choose a calendar → *Integrate calendar* → copy **Secret address in iCal format** (`.../basic.ics`).
 - **Apple iCloud**: Share calendar → enable *Public Calendar* → copy the `webcal://` URL (`pidash` automatically converts `webcal://` to `https://`).
 - **Outlook / Microsoft 365**: Settings → Calendar → *Shared calendars* → *Publish a calendar* → copy the ICS link.
+
+## Running on Windows (Kitchen PC / Desktop)
+
+`pidash` includes a native **borderless fullscreen window renderer** (`--renderer window`, auto-selected on Windows) built on Python's stdlib `tkinter` + Pillow. It renders the exact same TrueType UI (`Segoe UI`) and weather-reactive motion as the Pi—with zero browser overhead, crisp high-DPI scaling, auto-hiding mouse cursor, and automatic monitor keep-awake while open.
+
+1. Install **Python 3.11+** from [python.org](https://www.python.org/downloads/) (check *Add Python to PATH*).
+2. Clone the repo and run the PowerShell installer (add `-AutoStart` to launch silently on login, and `-GridView` for the 7-column block calendar):
+
+```powershell
+git clone https://github.com/nweiler/pidash.git
+cd pidash
+.\deploy\install-windows.ps1 -AutoStart -GridView
+```
+
+Or run manually anytime:
+
+```powershell
+pip install pillow tzdata
+python -m pidash --demo --calendar-view grid          # fullscreen demo
+python -m pidash --demo --calendar-view grid --windowed  # resizable window
+```
+
+Edit your config at `%APPDATA%\pidash\config.toml`. To update later on Windows:
+
+```powershell
+cd pidash; git pull
+```
 
 ## Deploying on Raspberry Pi OS Lite (`multi-user.target` on `tty1`)
 

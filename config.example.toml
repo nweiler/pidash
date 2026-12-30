@@ -1,14 +1,16 @@
 # pidash configuration file
-# Copy to ~/.config/pidash/config.toml (for local runs)
-# or /etc/pidash/config.toml (for Raspberry Pi systemd service on tty1).
+# Copy to:
+#   - Raspberry Pi systemd service : /etc/pidash/config.toml
+#   - Linux / macOS local runs     : ~/.config/pidash/config.toml
+#   - Windows                      : %APPDATA%\pidash\config.toml
 
 [general]
-# "local" uses the Raspberry Pi's system timezone (configured via raspi-config),
-# or set any IANA timezone name like "America/Los_Angeles", "America/New_York", "Europe/London".
+# "local" uses the system timezone, or set any IANA timezone name like
+# "America/Los_Angeles", "America/New_York", "Europe/London".
 timezone = "local"
 
 # Cache directory for offline resilience (auto-created if writable).
-# For the systemd service, /var/cache/pidash is recommended.
+# For the Pi systemd service, /var/cache/pidash is recommended.
 cache_dir = "~/.cache/pidash"
 
 [display]
@@ -23,19 +25,20 @@ theme = "default"
 layout = "dashboard"
 
 # Display backend:
-#   "auto"   — TrueType framebuffer (/dev/fb0) on Pi console, curses over SSH (recommended)
+#   "auto"   — TrueType /dev/fb0 on Pi tty, native fullscreen window on Windows/macOS, curses over SSH
 #   "fb"     — Always render TrueType graphics to Linux framebuffer (requires python3-pil)
+#   "window" — Native fullscreen desktop window via tkinter + Pillow (Windows / macOS / Desktop Linux)
 #   "curses" — Text-only curses TUI (zero external dependencies)
 renderer = "auto"
 fb_device = "/dev/fb0"
 
-# Subtle weather-reactive ambient backdrop motion in framebuffer mode ("weather" or "off")
+# Subtle weather-reactive ambient backdrop motion in framebuffer & window modes ("weather" or "off")
 # Matches live weather (snow, soft rain, clear-night stars + shooting star, sunny motes, mist).
 # Press 'a' live to toggle. Automatically softens and slows during Night-Dim hours.
 ambient = "weather"
 ambient_fps = 6.0
 
-# Optional TrueType font overrides for framebuffer mode (auto-detects Inter/Roboto/Liberation/DejaVu if blank)
+# Optional TrueType font overrides (auto-detects Segoe UI on Windows, Inter/Roboto/Liberation/DejaVu on Linux)
 # font_regular = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
 # font_bold = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
 

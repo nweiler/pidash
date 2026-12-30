@@ -8,19 +8,25 @@ X11, no Wayland, and no browser required.
 from __future__ import annotations
 
 import array
-import fcntl
 import mmap
 import os
 import select
 import signal
 import struct
 import sys
-import termios
 import time
-import tty
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
+
+try:
+    import fcntl
+    import termios
+    import tty
+except ImportError:  # pragma: no cover
+    fcntl = None  # type: ignore[assignment]
+    termios = None  # type: ignore[assignment]
+    tty = None  # type: ignore[assignment]
 
 from .ambient import WeatherAmbientEngine
 from .config import VALID_AMBIENT_MODES, VALID_CALENDAR_VIEWS, VALID_LAYOUTS, VALID_THEMES, AppConfig
@@ -71,45 +77,46 @@ def probe_framebuffer(fb_device: str = "/dev/fb0") -> FramebufferInfo:
     width, height, bpp, stride = 0, 0, 32, 0
     red_off, green_off, blue_off = 16, 8, 0
 
-    try:
-        with open(fb_device, "rb") as fh:
-            vinfo = bytearray(160)
-            fcntl.ioctl(fh.fileno(), FBIOGET_VSCREENINFO, vinfo)
-            # struct fb_var_screeninfo: xres, yres, xres_virt, yres_virt, xoff, yoff, bpp
-            xres, yres, _xv, _yv, _xo, _yo, bits = struct.unpack_from("7I", vinfo, 0)
-            # fb_bitfield red (offset 32), green (44), blue (56) — each is 3x uint32 (offset, length, msb_right)
-            r_off, _r_len, _r_msb = struct.unpack_from("3I", vinfo, 32)
-            g_off, _g_len, _g_msb = struct.unpack_from("3I", vinfo, 44)
-            b_off, _b_len, _b_msb = struct.unpack_from("3I", vinfo, 56)
-            width, height, bpp = int(xres), int(yres), int(bits)
-            red_off, green_off, blue_off = int(r_off), int(g_off), int(b_off)
+    if fcntl is not None:
+        try:
+            with open(fb_device, "rb") as fh:
+                vinfo = bytearray(160)
+                fcntl.ioctl(fh.fileno(), FBIOGET_VSCREENINFO, vinfo)
+                # struct fb_var_screeninfo: xres, yres, xres_virt, yres_virt, xoff, yoff, bpp
+                xres, yres, _xv, _yv, _xo, _yo, bits = struct.unpack_from("7I", vinfo, 0)
+                # fb_bitfield red (offset 32), green (44), blue (56) — each is 3x uint32 (offset, length, msb_right)
+                r_off, _r_len, _r_msb = struct.unpack_from("3I", vinfo, 32)
+                g_off, _g_len, _g_msb = struct.unpack_from("3I", vinfo, 44)
+                b_off, _b_len, _b_msb = struct.unpack_from("3I", vinfo, 56)
+                width, height, bpp = int(xres), int(yres), int(bits)
+                red_off, green_off, blue_off = int(r_off), int(g_off), int(b_off)
 
-            finfo = bytearray(80)
-            fcntl.ioctl(fh.fileno(), FBIOGET_FSCREENINFO, finfo)
-            # struct fb_fix_screeninfo: id[16], smem_start(L), smem_len(I), type(I), type_aux(I), visual(I),
-            # xpanstep(H), ypanstep(H), ywrapstep(H), pad(2), line_length(I)
-            long_sz = struct.calcsize("L")
-            line_len_off = 16 + long_sz + 16 + 8  # 64-bit: 48; 32-bit: 44
-            # Align to 4 bytes after 3x uint16 (6 bytes) -> +2 padding on 64-bit and 32-bit
-            (line_len,) = struct.unpack_from("I", finfo, line_len_off)
-            stride = int(line_len)
-    except OSError:
-        # Fallback to sysfs if ioctl is unavailable
-        sys_dir = Path("/sys/class/graphics") / fb_name
-        try:
-            vs = (sys_dir / "virtual_size").read_text().strip()
-            w_s, h_s = vs.split(",", 1)
-            width, height = int(w_s), int(h_s)
+                finfo = bytearray(80)
+                fcntl.ioctl(fh.fileno(), FBIOGET_FSCREENINFO, finfo)
+                # struct fb_fix_screeninfo: id[16], smem_start(L), smem_len(I), type(I), type_aux(I), visual(I),
+                # xpanstep(H), ypanstep(H), ywrapstep(H), pad(2), line_length(I)
+                long_sz = struct.calcsize("L")
+                line_len_off = 16 + long_sz + 16 + 8  # 64-bit: 48; 32-bit: 44
+                # Align to 4 bytes after 3x uint16 (6 bytes) -> +2 padding on 64-bit and 32-bit
+                (line_len,) = struct.unpack_from("I", finfo, line_len_off)
+                stride = int(line_len)
         except OSError:
-            width, height = 1920, 1080
-        try:
-            bpp = int((sys_dir / "bits_per_pixel").read_text().strip())
-        except OSError:
-            bpp = 32
-        try:
-            stride = int((sys_dir / "stride").read_text().strip())
-        except OSError:
-            stride = width * (bpp // 8)
+            # Fallback to sysfs if ioctl is unavailable
+            sys_dir = Path("/sys/class/graphics") / fb_name
+            try:
+                vs = (sys_dir / "virtual_size").read_text().strip()
+                w_s, h_s = vs.split(",", 1)
+                width, height = int(w_s), int(h_s)
+            except OSError:
+                width, height = 1920, 1080
+            try:
+                bpp = int((sys_dir / "bits_per_pixel").read_text().strip())
+            except OSError:
+                bpp = 32
+            try:
+                stride = int((sys_dir / "stride").read_text().strip())
+            except OSError:
+                stride = width * (bpp // 8)
 
     if width <= 0 or height <= 0:
         width, height = 1920, 1080
@@ -131,7 +138,7 @@ def probe_framebuffer(fb_device: str = "/dev/fb0") -> FramebufferInfo:
 
 def can_use_framebuffer(fb_device: str = "/dev/fb0", require_linux_console: bool = True) -> bool:
     """Return True if Pillow is available and fb_device can be opened for writing."""
-    if not HAS_PIL:
+    if not HAS_PIL or fcntl is None:
         return False
     if not Path(fb_device).exists() or not os.access(fb_device, os.W_OK):
         return False
@@ -141,7 +148,7 @@ def can_use_framebuffer(fb_device: str = "/dev/fb0", require_linux_console: bool
         term = os.environ.get("TERM", "")
         try:
             tty_name = os.ttyname(sys.stdout.fileno())
-        except OSError:
+        except (OSError, AttributeError):
             tty_name = ""
         if not (tty_name.startswith("/dev/tty") and not tty_name.startswith("/dev/ttyS")) and term != "linux":
             return False
@@ -212,6 +219,7 @@ def write_frame_to_fb(fb_device: str, raw_bytes: bytes) -> None:
 # --- Font Discovery ---
 
 _REGULAR_FONT_CANDIDATES = (
+    # Linux
     "/usr/share/fonts/truetype/inter/Inter-Regular.ttf",
     "/usr/share/fonts/opentype/inter/Inter-Regular.otf",
     "/usr/share/fonts/truetype/roboto/unhinted/RobotoTTF/Roboto-Regular.ttf",
@@ -221,9 +229,14 @@ _REGULAR_FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
     "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    # macOS
+    "/System/Library/Fonts/SFNS.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/Library/Fonts/Arial.ttf",
 )
 
 _BOLD_FONT_CANDIDATES = (
+    # Linux
     "/usr/share/fonts/truetype/inter/Inter-SemiBold.ttf",
     "/usr/share/fonts/truetype/inter/Inter-Bold.ttf",
     "/usr/share/fonts/opentype/inter/Inter-Bold.otf",
@@ -234,7 +247,25 @@ _BOLD_FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
     "/usr/share/fonts/truetype/ubuntu/Ubuntu-B.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    # macOS
+    "/System/Library/Fonts/SFNS.ttf",
+    "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+    "/Library/Fonts/Arial Bold.ttf",
 )
+
+
+def _platform_font_candidates(bold: bool) -> list[str]:
+    """Return ordered TrueType font paths including Windows system fonts when applicable."""
+    candidates: list[str] = []
+    if sys.platform == "win32" or os.environ.get("WINDIR"):
+        win_fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+        if bold:
+            names = ("segoeuib.ttf", "seguisb.ttf", "arialbd.ttf", "calibrib.ttf", "verdanab.ttf")
+        else:
+            names = ("segoeui.ttf", "arial.ttf", "calibri.ttf", "verdana.ttf")
+        candidates.extend(str(win_fonts / name) for name in names)
+    candidates.extend(_BOLD_FONT_CANDIDATES if bold else _REGULAR_FONT_CANDIDATES)
+    return candidates
 
 
 def find_font_pair(custom_regular: str = "", custom_bold: str = "") -> tuple[str | None, str | None]:
@@ -244,14 +275,14 @@ def find_font_pair(custom_regular: str = "", custom_bold: str = "") -> tuple[str
     if custom_regular and Path(custom_regular).expanduser().is_file():
         reg = str(Path(custom_regular).expanduser())
     else:
-        for cand in _REGULAR_FONT_CANDIDATES:
+        for cand in _platform_font_candidates(bold=False):
             if Path(cand).is_file():
                 reg = cand
                 break
     if custom_bold and Path(custom_bold).expanduser().is_file():
         bold = str(Path(custom_bold).expanduser())
     else:
-        for cand in _BOLD_FONT_CANDIDATES:
+        for cand in _platform_font_candidates(bold=True):
             if Path(cand).is_file():
                 bold = cand
                 break
@@ -1812,6 +1843,8 @@ class FramebufferRunner:
     def run(self) -> None:
         if not HAS_PIL:
             raise RuntimeError("Framebuffer mode requires Pillow: sudo apt-get install python3-pil")
+        if fcntl is None or termios is None or tty is None:
+            raise RuntimeError("Linux framebuffer (/dev/fb0) mode is only available on Linux; use '--renderer window' on Windows/macOS.")
 
         info = probe_framebuffer(self._config.display.fb_device)
         prev_sigterm = signal.getsignal(signal.SIGTERM)
