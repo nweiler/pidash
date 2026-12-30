@@ -22,7 +22,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from pathlib import Path
 
-from .config import VALID_LAYOUTS, VALID_THEMES, AppConfig
+from .ambient import WeatherAmbientEngine
+from .config import VALID_AMBIENT_MODES, VALID_LAYOUTS, VALID_THEMES, AppConfig
 from .models import CalendarEvent, WeatherSnapshot
 from .state import DashboardState, DashboardStore
 from .ui import (
@@ -698,15 +699,22 @@ def _format_sun_time(hhmm: str, clock_24h: bool) -> str:
 
 # --- Main Frame Renderers (Bedroom & Full Dashboard) ---
 
-def render_framebuffer_image(
+def _current_weather_kind(state: DashboardState, now: datetime) -> str:
+    """Resolve current weather icon kind for ambient backdrop (falls back to day/night sky)."""
+    if state.weather is not None:
+        return wmo_icon_kind(state.weather.current.weather_code, state.weather.current.is_day)
+    return "clear" if 6 <= now.hour < 19 else "clear_night"
+
+
+def render_ui_overlay_rgba(
     width: int,
     height: int,
     state: DashboardState,
     config: AppConfig,
     now: datetime,
     ui_state: UIRuntimeState,
-) -> "Image.Image":
-    """Render a complete RGB PIL Image at (width, height) for the active layout & theme."""
+) -> tuple["Image.Image", FBPalette, bool]:
+    """Render the static UI foreground onto a transparent RGBA image for per-minute caching."""
     if not HAS_PIL:  # pragma: no cover
         raise RuntimeError("Framebuffer renderer requires Pillow (sudo apt-get install python3-pil)")
 
@@ -720,12 +728,49 @@ def render_framebuffer_image(
     pal = get_fb_palette(theme, dimmed=dimmed)
     font_reg_path, font_bold_path = find_font_pair(config.display.font_regular, config.display.font_bold)
 
-    img = Image.new("RGB", (width, height), pal.bg)
+    overlay = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     if layout == "bedroom":
-        _render_fb_bedroom(img, state, config, now, pal, font_reg_path, font_bold_path)
+        _render_fb_bedroom(overlay, state, config, now, pal, font_reg_path, font_bold_path)
     else:
-        _render_fb_dashboard(img, state, config, now, pal, font_reg_path, font_bold_path)
-    return img
+        _render_fb_dashboard(overlay, state, config, now, pal, font_reg_path, font_bold_path)
+    return overlay, pal, dimmed
+
+
+def compose_framebuffer_frame(
+    ui_overlay: "Image.Image",
+    pal: FBPalette,
+    weather_kind: str,
+    ambient_engine: WeatherAmbientEngine | None,
+    t_seconds: float,
+    dimmed: bool,
+    ambient_enabled: bool,
+) -> "Image.Image":
+    """Composite the cached RGBA UI overlay over the live weather-reactive RGB backdrop."""
+    w, h = ui_overlay.size
+    frame = Image.new("RGB", (w, h), pal.bg)
+    if ambient_enabled and ambient_engine is not None:
+        ambient_engine.draw_backdrop(frame, ImageDraw.Draw(frame), weather_kind, pal, t_seconds, dimmed=dimmed)
+    frame.paste(ui_overlay, (0, 0), ui_overlay)
+    return frame
+
+
+def render_framebuffer_image(
+    width: int,
+    height: int,
+    state: DashboardState,
+    config: AppConfig,
+    now: datetime,
+    ui_state: UIRuntimeState,
+    t_seconds: float = 12.6,
+    ambient_engine: WeatherAmbientEngine | None = None,
+) -> "Image.Image":
+    """Render a complete RGB PIL Image at (width, height) for the active layout, theme, and ambient mode."""
+    overlay, pal, dimmed = render_ui_overlay_rgba(width, height, state, config, now, ui_state)
+    ambient_mode = ui_state.ambient or config.display.ambient
+    ambient_enabled = ambient_mode == "weather"
+    engine = ambient_engine if ambient_engine is not None else (WeatherAmbientEngine() if ambient_enabled else None)
+    weather_kind = _current_weather_kind(state, now)
+    return compose_framebuffer_frame(overlay, pal, weather_kind, engine, t_seconds, dimmed, ambient_enabled)
 
 
 def _render_fb_bedroom(
@@ -827,7 +872,8 @@ def _render_fb_bedroom(
     if weather.daily:
         d0 = weather.daily[0]
         meta_1 = f"High {round(d0.temp_max)}°  ·  Low {round(d0.temp_min)}°  ·  Feels {round(cur.apparent_temperature)}°"
-        rain_str = f"Rain {d0.precip_probability}%  ·  " if d0.precip_probability >= 20 else ""
+        precip_lbl = "Snow" if icon_kind == "snow" else "Rain"
+        rain_str = f"{precip_lbl} {d0.precip_probability}%  ·  " if d0.precip_probability >= 20 else ""
         sr = _format_sun_time(d0.sunrise, config.display.clock_24h)
         ss = _format_sun_time(d0.sunset, config.display.clock_24h)
         sun_str = (
@@ -852,8 +898,8 @@ def _render_fb_bedroom(
     total_wx_w = icon_sz + gap1 + temp_w + unit_w + int(6 * sc) + gap2 + meta_block_w
     wx_x = max(int(48 * sc), (w - total_wx_w) // 2)
 
-    # Paste smooth vector weather icon
-    img.paste(icon_im, (wx_x, wx_top_y), icon_im)
+    # Composite smooth vector weather icon cleanly onto RGBA overlay
+    img.alpha_composite(icon_im, dest=(wx_x, wx_top_y))
 
     # Huge bold temperature aligned vertically with icon center
     tx = wx_x + icon_sz + gap1
@@ -919,10 +965,11 @@ def _render_fb_dashboard(
         right_x = pad
 
     def draw_card(x0: int, y0: int, cw: int, ch: int) -> None:
+        card_fill = (*pal.card, 226) if img.mode == "RGBA" else pal.card
         draw.rounded_rectangle(
             [x0, y0, x0 + cw, y0 + ch],
             radius=radius,
-            fill=pal.card,
+            fill=card_fill,
             outline=pal.card_border,
             width=max(1, int(round(1.5 * sc))),
         )
@@ -1081,7 +1128,7 @@ def _render_fb_dashboard(
             icon_im = render_weather_icon_rgba(wmo_icon_kind(cur.weather_code, cur.is_day), icon_sz, pal)
             icon_x = right_x + card_pad
             icon_y = pad + int(82 * sc)
-            img.paste(icon_im, (icon_x, icon_y), icon_im)
+            img.alpha_composite(icon_im, dest=(icon_x, icon_y))
 
             # Big bold temperature right beside the icon
             temp_str = f"{round(cur.temperature)}°"
@@ -1312,7 +1359,7 @@ def _render_fb_dashboard(
 
                     # Mini vector icon
                     m_im = render_weather_icon_rgba(wmo_icon_kind(d_fc.weather_code, True), mini_icon_sz, pal)
-                    img.paste(m_im, (icon_x, cur_y + int(4 * sc)), m_im)
+                    img.alpha_composite(m_im, dest=(icon_x, cur_y + int(4 * sc)))
 
                     # Rain chance % (show cleanly when >= 20%)
                     if d_fc.precip_probability >= 20:
@@ -1365,7 +1412,7 @@ def _render_fb_dashboard(
                     _draw_text_aligned(draw, scx, cur_y, hr_lbl, f_hr_lbl, pal.text_muted, align="center")
                     is_hr_day = 6 <= hf.time.hour < 19
                     h_im = render_weather_icon_rgba(wmo_icon_kind(hf.weather_code, is_hr_day), h_icon_sz, pal)
-                    img.paste(h_im, (scx - h_icon_sz // 2, cur_y + int(30 * sc)), h_im)
+                    img.alpha_composite(h_im, dest=(scx - h_icon_sz // 2, cur_y + int(30 * sc)))
                     _draw_text_aligned(draw, scx, cur_y + int(82 * sc), f"{round(hf.temperature)}°", f_hr_temp, pal.text_primary if s_idx == 0 else pal.text_secondary, align="center")
                     if hf.precip_probability >= 20:
                         _draw_text_aligned(
@@ -1401,7 +1448,7 @@ def _render_fb_dashboard(
 # --- Live Framebuffer Event Loop ---
 
 class FramebufferRunner:
-    """Runs pidash directly on /dev/fb0 inside multi-user.target with clean signal & key handling."""
+    """Runs pidash directly on /dev/fb0 inside multi-user.target with cached UI + ambient motion."""
 
     def __init__(
         self,
@@ -1413,9 +1460,11 @@ class FramebufferRunner:
         self._config = config
         self._tz = tz
         self._store = DashboardStore(config=config, tz=tz, demo=demo)
+        self._ambient = WeatherAmbientEngine()
         self._ui_state = UIRuntimeState(
             theme=config.display.theme,
             layout=config.display.layout,
+            ambient=config.display.ambient,
             clock_style=config.display.clock_style,
             border_style=config.display.border_style,
             show_status_bar=False,
@@ -1438,7 +1487,6 @@ class FramebufferRunner:
         signal.signal(signal.SIGTERM, _request_stop)
         signal.signal(signal.SIGINT, _request_stop)
 
-        # Hide kernel cursor on active TTY and put stdin in raw non-blocking mode if attached to a TTY
         stdin_fd: int | None = None
         old_termios = None
         try:
@@ -1453,9 +1501,16 @@ class FramebufferRunner:
             stdin_fd = None
 
         self._store.start()
-        last_signature: tuple[object, ...] | None = None
+        t0 = time.monotonic()
+        last_ui_sig: tuple[object, ...] | None = None
+        cached_overlay: Image.Image | None = None
+        cached_pal: FBPalette | None = None
+        cached_dimmed = False
+        need_static_blit = True
+
         try:
             while not self._should_exit:
+                frame_start = time.monotonic()
                 now = datetime.now(self._tz)
                 state = self._store.snapshot()
                 dimmed = (
@@ -1464,7 +1519,7 @@ class FramebufferRunner:
                     else is_in_dim_window(now, self._config.display.dim_start_hour, self._config.display.dim_end_hour)
                 )
                 time_bucket = now.strftime("%Y%m%d%H%M%S" if self._config.display.show_seconds else "%Y%m%d%H%M")
-                signature = (
+                ui_sig = (
                     time_bucket,
                     self._ui_state.theme,
                     self._ui_state.layout,
@@ -1475,21 +1530,44 @@ class FramebufferRunner:
                     state.calendar_error,
                 )
 
-                if signature != last_signature:
-                    img = render_framebuffer_image(info.width, info.height, state, self._config, now, self._ui_state)
+                if ui_sig != last_ui_sig or cached_overlay is None or cached_pal is None:
+                    cached_overlay, cached_pal, cached_dimmed = render_ui_overlay_rgba(
+                        info.width, info.height, state, self._config, now, self._ui_state
+                    )
+                    last_ui_sig = ui_sig
+                    need_static_blit = True
+
+                ambient_on = self._ui_state.ambient == "weather"
+                if ambient_on or need_static_blit:
+                    weather_kind = _current_weather_kind(state, now)
+                    img = compose_framebuffer_frame(
+                        ui_overlay=cached_overlay,
+                        pal=cached_pal,
+                        weather_kind=weather_kind,
+                        ambient_engine=self._ambient,
+                        t_seconds=frame_start - t0,
+                        dimmed=cached_dimmed,
+                        ambient_enabled=ambient_on,
+                    )
                     raw = encode_image_for_fb(img, info)
                     write_frame_to_fb(self._config.display.fb_device, raw)
-                    last_signature = signature
+                    need_static_blit = False
 
-                # Wait up to refresh_ui_seconds while listening for optional keyboard input
-                wait_s = max(0.25, min(1.0, self._config.display.refresh_ui_seconds))
+                if ambient_on:
+                    target_dt = 1.0 / max(1.0, self._config.display.ambient_fps)
+                    elapsed = time.monotonic() - frame_start
+                    wait_s = max(0.02, target_dt - elapsed)
+                else:
+                    wait_s = max(0.25, min(1.0, self._config.display.refresh_ui_seconds))
+
                 if stdin_fd is not None:
                     ready, _, _ = select.select([stdin_fd], [], [], wait_s)
                     if ready:
                         ch = os.read(stdin_fd, 1).decode("utf-8", errors="ignore")
                         if ch:
                             self._handle_key(ch)
-                            last_signature = None  # Force immediate redraw on key action
+                            last_ui_sig = None
+                            need_static_blit = True
                 else:
                     time.sleep(wait_s)
         finally:
@@ -1520,5 +1598,8 @@ class FramebufferRunner:
         elif low == "l":
             idx = VALID_LAYOUTS.index(self._ui_state.layout) if self._ui_state.layout in VALID_LAYOUTS else 0
             self._ui_state.layout = VALID_LAYOUTS[(idx + 1) % len(VALID_LAYOUTS)]
+        elif low == "a":
+            idx = VALID_AMBIENT_MODES.index(self._ui_state.ambient) if self._ui_state.ambient in VALID_AMBIENT_MODES else 0
+            self._ui_state.ambient = VALID_AMBIENT_MODES[(idx + 1) % len(VALID_AMBIENT_MODES)]
         elif low == "d":
             self._ui_state.dim_override = True if self._ui_state.dim_override is None else (not self._ui_state.dim_override)

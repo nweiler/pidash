@@ -602,8 +602,10 @@ def _sample_weather(
         temp_unit=tu,
         wind_unit=wu,
     )
+    d0_hi = max(temp + 3.0, 54.0 if temp >= 40.0 else temp + 4.0)
+    d0_lo = min(temp - 4.0, 41.0 if temp >= 40.0 else temp - 5.0)
     days_spec = [
-        (0, code, 54.0, 41.0, 15 if code <= 3 else 75, "07:56", "16:25"),
+        (0, code, d0_hi, d0_lo, 15 if code <= 3 else 75, "07:56", "16:25"),
         (1, 61, 49.0, 40.0, 80, "07:56", "16:26"),
         (2, 80, 47.0, 39.0, 65, "07:57", "16:27"),
         (3, 3, 50.0, 38.0, 20, "07:57", "16:28"),
@@ -879,10 +881,10 @@ def generate_all() -> None:
             "dimmed": False,
             "units": "imperial",
             "location": "Seattle, WA",
-            "code": 2,
-            "temp": 47.0,
-            "feels": 44.0,
-            "humidity": 71,
+            "code": 71,
+            "temp": 33.0,
+            "feels": 29.0,
+            "humidity": 82,
             "wind": 5.0,
             "is_day": True,
         },
@@ -914,6 +916,7 @@ def generate_all() -> None:
                 theme=spec["theme"],
                 layout=layout,
                 renderer="fb",
+                ambient="weather",
             ),
             weather=WeatherConfig(
                 location_name=spec["location"],
@@ -951,11 +954,12 @@ def generate_all() -> None:
         ui_state = UIRuntimeState(
             theme=spec["theme"],
             layout=layout,
+            ambient="weather",
             dim_override=True if spec["dimmed"] else None,
             show_status_bar=False,
             demo=False,
         )
-        img = render_framebuffer_image(1920, 1080, state, cfg, now, ui_state)
+        img = render_framebuffer_image(1920, 1080, state, cfg, now, ui_state, t_seconds=12.65)
         # Save clean 1440x810 preview for crisp GitHub README rendering and compact file size
         preview = img.resize((1440, 810), Image.Resampling.LANCZOS)
         out_path = OUT_DIR / spec["filename"]

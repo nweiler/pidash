@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import (
+    VALID_AMBIENT_MODES,
     VALID_BORDER_STYLES,
     VALID_CLOCK_STYLES,
     VALID_LAYOUTS,
@@ -47,6 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
         choices=VALID_RENDERERS,
         help="Display backend: 'auto' (TrueType /dev/fb0 on console, curses over SSH), 'fb', or 'curses'",
     )
+    parser.add_argument("--ambient", choices=VALID_AMBIENT_MODES, help="Ambient background motion: 'weather' or 'off'")
     parser.add_argument("--fb-device", metavar="PATH", help="Linux framebuffer device path (default: /dev/fb0)")
     parser.add_argument("--clock-style", choices=VALID_CLOCK_STYLES, help="Override curses clock digit style (sleek/block/compact)")
     parser.add_argument("--border-style", choices=VALID_BORDER_STYLES, help="Override curses frame style (minimal/rounded/box)")
@@ -134,6 +136,7 @@ def main(argv: list[str] | None = None) -> int:
         config.display,
         layout=chosen_layout,
         renderer=args.renderer if args.renderer else config.display.renderer,
+        ambient=args.ambient if args.ambient else config.display.ambient,
         fb_device=args.fb_device if args.fb_device else config.display.fb_device,
         show_status_bar=show_status_bar,
         kiosk_mode=True if args.kiosk else config.display.kiosk_mode,
@@ -152,8 +155,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Timezone    : {config.timezone} -> {tz}")
         print(
             f"Display     : layout={config.display.layout}, renderer={config.display.renderer} "
-            f"(pil={HAS_PIL}, fb_writable={fb_ready}), theme={config.display.theme}, "
-            f"kiosk={config.display.kiosk_mode}"
+            f"(pil={HAS_PIL}, fb_writable={fb_ready}), ambient={config.display.ambient}@{config.display.ambient_fps:g}fps, "
+            f"theme={config.display.theme}, kiosk={config.display.kiosk_mode}"
         )
         print(
             f"Weather     : enabled={config.weather.enabled}, location={config.weather.location_name!r}, "
@@ -178,6 +181,7 @@ def main(argv: list[str] | None = None) -> int:
         ui_state = UIRuntimeState(
             theme=config.display.theme,
             layout=config.display.layout,
+            ambient=config.display.ambient,
             clock_style=config.display.clock_style,
             border_style=config.display.border_style,
             show_status_bar=False,

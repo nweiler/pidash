@@ -29,6 +29,12 @@ layout = "dashboard"
 renderer = "auto"
 fb_device = "/dev/fb0"
 
+# Subtle weather-reactive ambient backdrop motion in framebuffer mode ("weather" or "off")
+# Matches live weather (snow, soft rain, clear-night stars + shooting star, sunny motes, mist).
+# Press 'a' live to toggle. Automatically softens and slows during Night-Dim hours.
+ambient = "weather"
+ambient_fps = 6.0
+
 # Optional TrueType font overrides for framebuffer mode (auto-detects Inter/Roboto/Liberation/DejaVu if blank)
 # font_regular = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
 # font_bold = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"

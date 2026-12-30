@@ -384,12 +384,33 @@ def test_framebuffer_encoding_and_rendering(tmp_path: Path) -> None:
     raw_565 = encode_image_for_fb(small, FramebufferInfo(32, 16, 16, 32 * 2, red_offset=11, green_offset=5, blue_offset=0))
     assert len(raw_565) == 32 * 16 * 2
 
-    # End-to-end CLI --output-png
+    # End-to-end CLI --output-png (both ambient on & off)
     out_png = tmp_path / "preview.png"
-    rc = cli_main(["--demo", "--bedroom", "--theme", "crimson", "--output-png", str(out_png), "--fb-size", "1280x720"])
+    rc = cli_main(["--demo", "--bedroom", "--theme", "crimson", "--ambient", "weather", "--output-png", str(out_png), "--fb-size", "1280x720"])
     assert rc == 0
     assert out_png.is_file()
     assert out_png.stat().st_size > 1024
+
+    # Verify WeatherAmbientEngine animates cleanly across every weather condition
+    from pidash.ambient import WeatherAmbientEngine
+    from pidash.fb import compose_framebuffer_frame, render_ui_overlay_rgba
+
+    eng = WeatherAmbientEngine()
+    overlay, pal, dimmed = render_ui_overlay_rgba(320, 180, state, AppConfig(), now, UIRuntimeState(layout="bedroom"))
+    for kind in ("clear", "clear_night", "partly_cloudy", "cloudy", "fog", "drizzle", "rain", "snow", "storm"):
+        f0 = compose_framebuffer_frame(overlay, pal, kind, eng, 0.0, dimmed, True)
+        f1 = compose_framebuffer_frame(overlay, pal, kind, eng, 1.5, dimmed, True)
+        assert f0.size == (320, 180)
+        assert f0.tobytes() != f1.tobytes()
+
+
+def test_ambient_config_parsing() -> None:
+    cfg = parse_config_dict({"display": {"ambient": "off", "ambient_fps": 4.0}})
+    assert cfg.display.ambient == "off"
+    assert cfg.display.ambient_fps == pytest.approx(4.0)
+    cfg_clamped = parse_config_dict({"display": {"ambient": "bogus", "ambient_fps": 999}})
+    assert cfg_clamped.display.ambient == "weather"
+    assert cfg_clamped.display.ambient_fps == pytest.approx(15.0)
 
 
 def test_cli_check_config_and_render_once(capsys: pytest.CaptureFixture[str]) -> None:

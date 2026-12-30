@@ -18,6 +18,7 @@ VALID_COLORS = ("cyan", "green", "yellow", "magenta", "blue", "red", "white")
 VALID_THEMES = ("default", "amber", "phosphor", "crimson", "mono")
 VALID_LAYOUTS = ("dashboard", "bedroom")
 VALID_RENDERERS = ("auto", "fb", "curses")
+VALID_AMBIENT_MODES = ("weather", "off")
 VALID_CLOCK_STYLES = ("sleek", "block", "compact")
 VALID_BORDER_STYLES = ("minimal", "rounded", "box")
 
@@ -30,6 +31,8 @@ class DisplayConfig:
     theme: str = "default"
     layout: str = "dashboard"
     renderer: str = "auto"  # "auto" (fb on /dev/tty* if /dev/fb0 available, else curses), "fb", or "curses"
+    ambient: str = "weather"  # "weather" (subtle weather-reactive backdrop motion) or "off"
+    ambient_fps: float = 6.0  # Gentle low-CPU animation frame rate for framebuffer mode
     fb_device: str = "/dev/fb0"
     font_regular: str = ""
     font_bold: str = ""
@@ -153,6 +156,10 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
     renderer = str(disp_raw.get("renderer", "auto")).lower()
     if renderer not in VALID_RENDERERS:
         renderer = "auto"
+    ambient = str(disp_raw.get("ambient", "weather")).lower()
+    if ambient not in VALID_AMBIENT_MODES:
+        ambient = "weather"
+    ambient_fps = max(1.0, min(15.0, float(disp_raw.get("ambient_fps", 6.0))))
     clock_style = str(disp_raw.get("clock_style", "sleek")).lower()
     if clock_style not in VALID_CLOCK_STYLES:
         clock_style = "sleek"
@@ -169,6 +176,8 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
         theme=theme,
         layout=layout,
         renderer=renderer,
+        ambient=ambient,
+        ambient_fps=ambient_fps,
         fb_device=str(disp_raw.get("fb_device", "/dev/fb0")),
         font_regular=str(disp_raw.get("font_regular", "")),
         font_bold=str(disp_raw.get("font_bold", "")),

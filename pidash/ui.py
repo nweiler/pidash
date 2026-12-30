@@ -325,6 +325,7 @@ class CursesCanvas:
 class UIRuntimeState:
     theme: str = "default"
     layout: str = "dashboard"
+    ambient: str = "weather"
     clock_style: str = "sleek"
     border_style: str = "minimal"
     dim_override: bool | None = None

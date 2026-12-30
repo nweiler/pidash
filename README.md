@@ -8,7 +8,8 @@ On a Raspberry Pi HDMI display, `pidash` renders crisp, anti-aliased **TrueType 
 
 ## Features
 
-- **Modern TrueType Framebuffer UI (`/dev/fb0` in `multi-user.target`)**: Anti-aliased sans-serif typography, smooth 2×-supersampled vector weather icons, subtle rounded cards, tinted all-day event pills, and Apple-Weather-style weekly temperature range bars—all without X11, Wayland, or a browser.
+- **Modern TrueType Framebuffer UI (`/dev/fb0` in `multi-user.target`)**: Anti-aliased sans-serif typography, smooth 2×-supersampled vector weather icons, subtle frosted rounded cards, tinted all-day event pills, and Apple-Weather-style weekly temperature range bars—all without X11, Wayland, or a browser.
+- **Subtle Weather-Reactive Ambient Motion**: Gentle, low-CPU (~6 FPS) background motion matched to live weather—softly swaying snowflakes, delicate diagonal rain streaks, twinkling clear-night stars with a rare shooting star, warm sunlit dust motes, or drifting mist wisps (automatically softens during Night-Dim; toggle anytime with `a` or `--ambient off`).
 - **Bedroom Bedside Mode (`--bedroom`)**: A zero-stress bedside layout with a **massive bold clock**, quiet date, and **huge weather**—no calendar, no looming events, no hotkey bar, plus a sleep-safe **`crimson`** night-vision theme (zero blue light).
 - **Live `NOW` Progress & Structured Calendar**: Pure-Python RFC 5545 `.ics` parser (Google Calendar, Apple iCloud `webcal://`, Outlook/M365 with Windows timezones, local files, full `RRULE`/`EXDATE`/`RECURRENCE-ID`) that dims completed events today, highlights what's happening `NOW` with a live progress bar, and shows a quiet countdown to your next event.
 - **Free Weather with No API Key**: Powered by [Open-Meteo](https://open-meteo.com/) (optional automatic city geocoding, imperial/metric, current + hourly + 5-day forecast).
@@ -17,11 +18,11 @@ On a Raspberry Pi HDMI display, `pidash` renders crisp, anti-aliased **TrueType 
 
 ## Bedroom Mode (`--bedroom`)
 
-Optimized for a bedside Raspberry Pi with zero calendar clutter or status-bar noise—just a huge clock, quiet date, and huge weather:
+Optimized for a bedside Raspberry Pi with zero calendar clutter or status-bar noise—just a huge clock, quiet date, huge weather, and gentle weather-reactive sky/snow backdrop:
 
-| Morning (`--bedroom`) | Night-Vision Crimson (`--bedroom --theme crimson`) |
+| Snowy Morning (`--bedroom`) | Starry Night-Vision Crimson (`--bedroom --theme crimson`) |
 | :---: | :---: |
-| ![pidash bedroom mode](docs/screenshots/fb-bedroom-default.png) | ![pidash bedroom crimson night-vision mode](docs/screenshots/fb-bedroom-crimson.png) |
+| ![pidash bedroom snowy morning mode](docs/screenshots/fb-bedroom-default.png) | ![pidash bedroom crimson night-vision mode](docs/screenshots/fb-bedroom-crimson.png) |
 
 ## Warm Amber Theme & SSH `curses` Mode
 
@@ -53,6 +54,7 @@ python3 -m pidash --demo --bedroom --theme crimson --output-png /tmp/bedroom.png
 | `r` | Refresh weather & calendar feeds now |
 | `t` | Cycle color theme (`default` / `amber` / `phosphor` / `crimson` / `mono`) |
 | `l` | Toggle layout (`dashboard` / `bedroom`) |
+| `a` | *(framebuffer mode)* Toggle weather-reactive ambient motion (`weather` / `off`) |
 | `d` | Toggle night-dim mode |
 | `c` / `b` / `s` | *(curses mode)* Cycle clock style, border style, or toggle status bar |
 | `↑` / `↓` or `j` / `k` | *(curses mode)* Scroll calendar agenda |
@@ -70,6 +72,8 @@ timezone = "local"
 [display]
 layout = "dashboard"   # or "bedroom"
 renderer = "auto"      # "auto" (/dev/fb0 on console, curses on SSH), "fb", or "curses"
+ambient = "weather"    # "weather" (subtle weather-reactive motion) or "off"
+ambient_fps = 6.0      # Gentle low-CPU frame rate for framebuffer mode
 theme = "default"      # "default", "amber", "phosphor", "crimson", or "mono"
 # dim_start_hour = 22
 # dim_end_hour = 6
