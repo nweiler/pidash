@@ -73,6 +73,21 @@ color = "green"
     assert cfg.calendar.feeds[0].color == "green"
 
 
+def test_config_utf8_bom_loading(tmp_path: Path) -> None:
+    """Configs written with a UTF-8 BOM (Windows PowerShell 5.1 / Notepad) must parse cleanly."""
+    bom_toml = tmp_path / "bom.toml"
+    bom_toml.write_bytes(b"\xef\xbb\xbf# comment on line 1\n[calendar]\nview = \"grid\"\n")
+    cfg, found = load_config(bom_toml)
+    assert found == bom_toml
+    assert cfg.calendar.view == "grid"
+
+    bom_json = tmp_path / "bom.json"
+    bom_json.write_bytes(b'\xef\xbb\xbf{"calendar": {"view": "grid"}}')
+    cfg2, found2 = load_config(bom_json)
+    assert found2 == bom_json
+    assert cfg2.calendar.view == "grid"
+
+
 def test_config_invalid_values_fallback_safely() -> None:
     cfg = parse_config_dict(
         {

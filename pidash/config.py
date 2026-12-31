@@ -121,8 +121,9 @@ def find_config_file(explicit_path: str | Path | None = None) -> Path | None:
 
 def _parse_raw_file(path: Path) -> dict[str, Any]:
     raw_bytes = path.read_bytes()
+    text = raw_bytes.decode("utf-8-sig")
     if path.suffix.lower() == ".json":
-        data = json.loads(raw_bytes.decode("utf-8"))
+        data = json.loads(text)
         if not isinstance(data, dict):
             raise ValueError("JSON config root must be an object")
         return data
@@ -131,7 +132,7 @@ def _parse_raw_file(path: Path) -> dict[str, Any]:
             "TOML support requires Python 3.11+ (tomllib). "
             "Use Python 3.11+ or provide a .json config file."
         )
-    return tomllib.loads(raw_bytes.decode("utf-8"))
+    return tomllib.loads(text)
 
 
 def load_config(explicit_path: str | Path | None = None) -> tuple[AppConfig, Path | None]:

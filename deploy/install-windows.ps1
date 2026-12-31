@@ -62,7 +62,8 @@ if (-not (Test-Path $ConfigPath)) {
     if ($GridView) {
         $content = Get-Content $ConfigPath -Raw
         $content = $content -replace 'view = "agenda"', 'view = "grid"'
-        Set-Content -Path $ConfigPath -Value $content -Encoding UTF8
+        # Write UTF-8 without BOM (Windows PowerShell 5.1 Set-Content -Encoding UTF8 adds a BOM)
+        [System.IO.File]::WriteAllText($ConfigPath, $content, (New-Object System.Text.UTF8Encoding($false)))
     }
     Write-Host "Created config file: $ConfigPath" -ForegroundColor Green
 } else {
