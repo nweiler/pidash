@@ -1007,19 +1007,19 @@ def _render_fb_dashboard(
     sc = min(w / 1920.0, h / 1080.0)
     draw = ImageDraw.Draw(img)
 
-    pad = int(round(44 * sc))
-    gutter = int(round(28 * sc))
-    radius = int(round(26 * sc))
-    card_pad = int(round(32 * sc))
+    pad = int(round(32 * sc))
+    gutter = int(round(22 * sc))
+    radius = int(round(24 * sc))
+    card_pad = int(round(26 * sc))
 
-    top_h = int(round(256 * sc))
+    top_h = int(round(216 * sc))
     body_y = pad + top_h + gutter
     body_h = h - body_y - pad
 
-    # 62% left / 38% right split
+    # Calendar-first 72% left / 28% right split for generous wall-calendar real estate
     avail_w = w - pad * 2 - gutter
     if config.calendar.enabled and config.weather.enabled:
-        left_w = int(round(avail_w * 0.615))
+        left_w = int(round(avail_w * 0.72))
         right_w = avail_w - left_w
         right_x = pad + left_w + gutter
     elif config.calendar.enabled:
@@ -1042,18 +1042,18 @@ def _render_fb_dashboard(
         )
 
     # Fonts
-    f_clock = _make_font(font_bold_path, int(round(138 * sc)))
-    f_ampm = _make_font(font_reg_path, int(round(34 * sc)))
-    f_date = _make_font(font_bold_path, int(round(32 * sc)))
-    f_now_lbl = _make_font(font_bold_path, int(round(22 * sc)))
-    f_now_title = _make_font(font_bold_path, int(round(28 * sc)))
-    f_now_sub = _make_font(font_reg_path, int(round(22 * sc)))
+    f_clock = _make_font(font_bold_path, int(round(124 * sc)))
+    f_ampm = _make_font(font_reg_path, int(round(30 * sc)))
+    f_date = _make_font(font_bold_path, int(round(30 * sc)))
+    f_now_lbl = _make_font(font_bold_path, int(round(21 * sc)))
+    f_now_title = _make_font(font_bold_path, int(round(26 * sc)))
+    f_now_sub = _make_font(font_reg_path, int(round(20 * sc)))
 
-    f_wx_temp = _make_font(font_bold_path, int(round(112 * sc)))
-    f_wx_unit = _make_font(font_reg_path, int(round(34 * sc)))
-    f_wx_city = _make_font(font_bold_path, int(round(26 * sc)))
-    f_wx_cond = _make_font(font_bold_path, int(round(28 * sc)))
-    f_wx_meta = _make_font(font_reg_path, int(round(22 * sc)))
+    f_wx_temp = _make_font(font_bold_path, int(round(92 * sc)))
+    f_wx_unit = _make_font(font_reg_path, int(round(28 * sc)))
+    f_wx_city = _make_font(font_bold_path, int(round(23 * sc)))
+    f_wx_cond = _make_font(font_bold_path, int(round(23 * sc)))
+    f_wx_meta = _make_font(font_reg_path, int(round(19 * sc)))
 
     f_sec = _make_font(font_bold_path, int(round(28 * sc)))
     f_legend = _make_font(font_reg_path, int(round(20 * sc)))
@@ -1065,15 +1065,15 @@ def _render_fb_dashboard(
     f_ev_tag = _make_font(font_reg_path, int(round(20 * sc)))
     f_pill = _make_font(font_bold_path, int(round(21 * sc)))
 
-    f_fc_day = _make_font(font_reg_path, int(round(23 * sc)))
-    f_fc_day_b = _make_font(font_bold_path, int(round(23 * sc)))
-    f_fc_num = _make_font(font_reg_path, int(round(22 * sc)))
-    f_fc_num_b = _make_font(font_bold_path, int(round(22 * sc)))
-    f_fc_rain = _make_font(font_bold_path, int(round(19 * sc)))
-    f_hr_lbl = _make_font(font_reg_path, int(round(20 * sc)))
-    f_hr_temp = _make_font(font_bold_path, int(round(25 * sc)))
-    f_cond_lbl = _make_font(font_reg_path, int(round(20 * sc)))
-    f_cond_val = _make_font(font_bold_path, int(round(22 * sc)))
+    f_fc_day = _make_font(font_reg_path, int(round(21 * sc)))
+    f_fc_day_b = _make_font(font_bold_path, int(round(21 * sc)))
+    f_fc_num = _make_font(font_reg_path, int(round(20 * sc)))
+    f_fc_num_b = _make_font(font_bold_path, int(round(20 * sc)))
+    f_fc_rain = _make_font(font_bold_path, int(round(17 * sc)))
+    f_hr_lbl = _make_font(font_reg_path, int(round(18 * sc)))
+    f_hr_temp = _make_font(font_bold_path, int(round(23 * sc)))
+    f_cond_lbl = _make_font(font_reg_path, int(round(18 * sc)))
+    f_cond_val = _make_font(font_bold_path, int(round(21 * sc)))
 
     # =========================================================================
     # 1. TOP-LEFT CARD: Giant Crisp Clock + Date + Active NOW Progress Block
@@ -1099,65 +1099,65 @@ def _render_fb_dashboard(
     clock_right = cx + cw_px
     if ampm:
         ab = draw.textbbox((0, 0), ampm, font=f_ampm)
-        ax = clock_right + int(14 * sc)
-        ay = cy + ch_px - (ab[3] - ab[1]) - int(4 * sc)
+        ax = clock_right + int(12 * sc)
+        ay = cy + ch_px - (ab[3] - ab[1]) - int(3 * sc)
         draw.text((ax - ab[0], ay - ab[1]), ampm, font=f_ampm, fill=pal.text_muted)
         clock_right = ax + (ab[2] - ab[0])
 
     # Vertical hairline divider inside Top-Left card separating clock from Date/Now
-    info_div_x = clock_right + int(40 * sc)
-    info_x = info_div_x + int(36 * sc)
+    info_div_x = clock_right + int(36 * sc)
+    info_x = info_div_x + int(34 * sc)
     info_w = (pad + top_left_w - card_pad) - info_x
     if info_w >= int(220 * sc):
         draw.line(
-            [(info_div_x, pad + int(38 * sc)), (info_div_x, pad + top_h - int(38 * sc))],
+            [(info_div_x, pad + int(30 * sc)), (info_div_x, pad + top_h - int(30 * sc))],
             fill=pal.divider,
             width=max(1, int(round(2 * sc))),
         )
         date_str = _safe_strftime(now, config.display.date_format)
-        draw.text((info_x, pad + int(38 * sc)), _truncate_px(draw, date_str, f_date, info_w), font=f_date, fill=pal.text_primary)
+        draw.text((info_x, pad + int(28 * sc)), _truncate_px(draw, date_str, f_date, info_w), font=f_date, fill=pal.text_primary)
 
         up_next = _find_up_next(state.calendar.events, now) if (state.calendar and state.calendar.events) else None
-        now_y = pad + int(102 * sc)
+        now_y = pad + int(84 * sc)
         if up_next is not None:
             tag, ev = up_next
             if tag == "NOW":
                 # Rounded left accent bar
                 rail_w = max(4, int(round(6 * sc)))
                 draw.rounded_rectangle(
-                    [info_x, now_y, info_x + rail_w, now_y + int(112 * sc)],
+                    [info_x, now_y, info_x + rail_w, now_y + int(102 * sc)],
                     radius=rail_w // 2,
                     fill=pal.accent,
                 )
                 tx = info_x + rail_w + int(18 * sc)
                 tw = info_w - rail_w - int(18 * sc)
-                draw.text((tx, now_y - int(2 * sc)), "NOW", font=f_now_lbl, fill=pal.accent)
+                draw.text((tx, now_y - int(1 * sc)), "NOW", font=f_now_lbl, fill=pal.accent)
                 now_w = _text_size(draw, "NOW", f_now_lbl)[0] + int(14 * sc)
-                draw.text((tx + now_w, now_y - int(6 * sc)), _truncate_px(draw, ev.summary, f_now_title, tw - now_w), font=f_now_title, fill=pal.text_primary)
+                draw.text((tx + now_w, now_y - int(5 * sc)), _truncate_px(draw, ev.summary, f_now_title, tw - now_w), font=f_now_title, fill=pal.text_primary)
 
                 # Smooth rounded progress bar
                 total_s = max(1.0, (ev.end - ev.start).total_seconds())
                 frac = max(0.05, min(1.0, (now - ev.start).total_seconds() / total_s))
-                bar_y = now_y + int(42 * sc)
-                bar_w = min(int(210 * sc), max(int(100 * sc), tw - int(180 * sc)))
+                bar_y = now_y + int(39 * sc)
+                bar_w = min(int(240 * sc), max(int(120 * sc), tw - int(180 * sc)))
                 bar_h = max(6, int(round(9 * sc)))
                 draw.rounded_rectangle([tx, bar_y, tx + bar_w, bar_y + bar_h], radius=bar_h // 2, fill=pal.bar_track)
                 fill_w = max(bar_h, int(round(bar_w * frac)))
                 draw.rounded_rectangle([tx, bar_y, tx + fill_w, bar_y + bar_h], radius=bar_h // 2, fill=pal.accent)
 
                 rem = f"{_format_duration_short(ev.end - now)} left"
-                draw.text((tx + bar_w + int(18 * sc), bar_y - int(9 * sc)), rem, font=f_now_sub, fill=pal.text_secondary)
+                draw.text((tx + bar_w + int(16 * sc), bar_y - int(8 * sc)), rem, font=f_now_sub, fill=pal.text_secondary)
 
                 end_str = _format_human_time(ev.end, config.display.clock_24h)
                 sub = f"Until {end_str}" + (f"  ·  {ev.location}" if ev.location else "")
-                draw.text((tx, now_y + int(76 * sc)), _truncate_px(draw, sub, f_now_sub, tw), font=f_now_sub, fill=pal.text_muted)
+                draw.text((tx, now_y + int(70 * sc)), _truncate_px(draw, sub, f_now_sub, tw), font=f_now_sub, fill=pal.text_muted)
             elif tag == "TODAY":
-                draw.text((info_x, now_y + int(10 * sc)), "Today", font=f_now_lbl, fill=pal.accent)
-                draw.text((info_x, now_y + int(42 * sc)), _truncate_px(draw, ev.summary, f_now_title, info_w), font=f_now_title, fill=pal.text_primary)
+                draw.text((info_x, now_y + int(8 * sc)), "Today", font=f_now_lbl, fill=pal.accent)
+                draw.text((info_x, now_y + int(38 * sc)), _truncate_px(draw, ev.summary, f_now_title, info_w), font=f_now_title, fill=pal.text_primary)
             else:
                 rail_w = max(4, int(round(5 * sc)))
                 draw.rounded_rectangle(
-                    [info_x, now_y + int(4 * sc), info_x + rail_w, now_y + int(84 * sc)],
+                    [info_x, now_y + int(4 * sc), info_x + rail_w, now_y + int(80 * sc)],
                     radius=rail_w // 2,
                     fill=pal.card_border,
                 )
@@ -1165,48 +1165,49 @@ def _render_fb_dashboard(
                 tw = info_w - rail_w - int(18 * sc)
                 cd = _format_countdown(ev.start - now)
                 draw.text((tx, now_y + int(2 * sc)), f"Up next  ·  {cd}", font=f_now_lbl, fill=pal.accent)
-                draw.text((tx, now_y + int(34 * sc)), _truncate_px(draw, ev.summary, f_now_title, tw), font=f_now_title, fill=pal.text_primary)
+                draw.text((tx, now_y + int(32 * sc)), _truncate_px(draw, ev.summary, f_now_title, tw), font=f_now_title, fill=pal.text_primary)
                 start_str = _format_human_time(ev.start, config.display.clock_24h)
                 sub = f"{start_str}" + (f"  ·  {ev.location}" if ev.location else "")
-                draw.text((tx, now_y + int(72 * sc)), _truncate_px(draw, sub, f_now_sub, tw), font=f_now_sub, fill=pal.text_muted)
+                draw.text((tx, now_y + int(66 * sc)), _truncate_px(draw, sub, f_now_sub, tw), font=f_now_sub, fill=pal.text_muted)
         else:
-            draw.text((info_x, now_y + int(18 * sc)), "Clear schedule ahead", font=f_now_sub, fill=pal.text_muted)
+            draw.text((info_x, now_y + int(16 * sc)), "Clear schedule ahead", font=f_now_sub, fill=pal.text_muted)
 
     # =========================================================================
-    # 2. TOP-RIGHT CARD: Hero Current Weather (Smooth Vector Icon + Bold Temp)
+    # 2. TOP-RIGHT CARD: Compact Hero Current Weather (Smooth Icon + Bold Temp)
     # =========================================================================
     if config.weather.enabled and right_w > 0:
         draw_card(right_x, pad, right_w, top_h)
         wx = state.weather
         if wx is None:
             msg = "Updating weather…" if state.refreshing_weather else (state.weather_error or "Weather unavailable")
-            draw.text((right_x + card_pad, pad + int(105 * sc)), _truncate_px(draw, msg, f_wx_meta, right_w - card_pad * 2), font=f_wx_meta, fill=pal.text_muted)
+            draw.text((right_x + card_pad, pad + int(88 * sc)), _truncate_px(draw, msg, f_wx_meta, right_w - card_pad * 2), font=f_wx_meta, fill=pal.text_muted)
         else:
             cur = wx.current
             deg_unit = "F" if cur.temp_unit.endswith("F") else "C"
             cond = describe_wmo(cur.weather_code)
 
             # Top line inside card: City on left, Condition on right
-            draw.text((right_x + card_pad, pad + int(26 * sc)), _truncate_px(draw, wx.location_name, f_wx_city, right_w // 2), font=f_wx_city, fill=pal.accent)
-            _draw_text_aligned(draw, right_x + right_w - card_pad, pad + int(25 * sc), _truncate_px(draw, cond, f_wx_cond, right_w // 2), f_wx_cond, pal.text_primary, align="right")
+            inner_rw = right_w - card_pad * 2
+            draw.text((right_x + card_pad, pad + int(20 * sc)), _truncate_px(draw, wx.location_name, f_wx_city, int(inner_rw * 0.50)), font=f_wx_city, fill=pal.accent)
+            _draw_text_aligned(draw, right_x + right_w - card_pad, pad + int(20 * sc), _truncate_px(draw, cond, f_wx_cond, int(inner_rw * 0.52)), f_wx_cond, pal.text_primary, align="right")
 
             # Smooth vector weather icon
-            icon_sz = int(round(138 * sc))
+            icon_sz = int(round(112 * sc))
             icon_im = render_weather_icon_rgba(wmo_icon_kind(cur.weather_code, cur.is_day), icon_sz, pal)
             icon_x = right_x + card_pad
-            icon_y = pad + int(82 * sc)
+            icon_y = pad + int(72 * sc)
             img.alpha_composite(icon_im, dest=(icon_x, icon_y))
 
             # Big bold temperature right beside the icon
             temp_str = f"{round(cur.temperature)}°"
             tb = draw.textbbox((0, 0), temp_str, font=f_wx_temp)
             tw_px, th_px = tb[2] - tb[0], tb[3] - tb[1]
-            tx = icon_x + icon_sz + int(22 * sc)
-            ty = icon_y + (icon_sz - th_px) // 2 - int(4 * sc)
+            tx = icon_x + icon_sz + int(14 * sc)
+            ty = icon_y + (icon_sz - th_px) // 2 - int(2 * sc)
             draw.text((tx - tb[0], ty - tb[1]), temp_str, font=f_wx_temp, fill=pal.temp)
             ub = draw.textbbox((0, 0), deg_unit, font=f_wx_unit)
             draw.text(
-                (tx + tw_px + int(4 * sc) - ub[0], ty + th_px - (ub[3] - ub[1]) - int(4 * sc) - ub[1]),
+                (tx + tw_px + int(3 * sc) - ub[0], ty + th_px - (ub[3] - ub[1]) - int(3 * sc) - ub[1]),
                 deg_unit,
                 font=f_wx_unit,
                 fill=pal.text_muted,
@@ -1216,15 +1217,15 @@ def _render_fb_dashboard(
             rx_end = right_x + right_w - card_pad
             if wx.daily:
                 d0 = wx.daily[0]
-                _draw_text_aligned(draw, rx_end, icon_y + int(20 * sc), f"H {round(d0.temp_max)}°  ·  L {round(d0.temp_min)}°", f_wx_meta, pal.text_secondary, align="right")
-                _draw_text_aligned(draw, rx_end, icon_y + int(56 * sc), f"Feels like {round(cur.apparent_temperature)}°", f_wx_meta, pal.text_muted, align="right")
+                _draw_text_aligned(draw, rx_end, icon_y + int(12 * sc), f"H {round(d0.temp_max)}° · L {round(d0.temp_min)}°", f_wx_meta, pal.text_secondary, align="right")
+                _draw_text_aligned(draw, rx_end, icon_y + int(44 * sc), f"Feels {round(cur.apparent_temperature)}°", f_wx_meta, pal.text_muted, align="right")
                 if wx.stale:
-                    _draw_text_aligned(draw, rx_end, icon_y + int(92 * sc), "Offline cache", f_wx_meta, pal.warn, align="right")
+                    _draw_text_aligned(draw, rx_end, icon_y + int(76 * sc), "Offline cache", f_wx_meta, pal.warn, align="right")
                 else:
                     r_pct = d0.precip_probability
-                    _draw_text_aligned(draw, rx_end, icon_y + int(92 * sc), f"Rain {r_pct}%", f_wx_meta, pal.accent if r_pct >= 50 else pal.text_muted, align="right")
+                    _draw_text_aligned(draw, rx_end, icon_y + int(76 * sc), f"Rain {r_pct}%", f_wx_meta, pal.accent if r_pct >= 50 else pal.text_muted, align="right")
             else:
-                _draw_text_aligned(draw, rx_end, icon_y + int(44 * sc), f"Feels like {round(cur.apparent_temperature)}°", f_wx_meta, pal.text_muted, align="right")
+                _draw_text_aligned(draw, rx_end, icon_y + int(40 * sc), f"Feels {round(cur.apparent_temperature)}°", f_wx_meta, pal.text_muted, align="right")
 
     # =========================================================================
     # 3. BOTTOM-LEFT CARD: Calendar Agenda or 7-Column Weekly Block Grid
@@ -1424,18 +1425,18 @@ def _render_fb_dashboard(
                     cur_y += row_h
 
     # =========================================================================
-    # 4. BOTTOM-RIGHT CARD: 5-Day Forecast (Range Pills) + Next Hours + Details
+    # 4. BOTTOM-RIGHT CARD: Compact 5-Day Forecast + Next Hours + 2x2 Details
     # =========================================================================
     if config.weather.enabled and right_w > 0:
         draw_card(right_x, body_y, right_w, body_h)
         fx0 = right_x + card_pad
         fx_end = right_x + right_w - card_pad
         fw_in = fx_end - fx0
-        cur_y = body_y + int(28 * sc)
+        cur_y = body_y + int(24 * sc)
 
         wx = state.weather
         draw.text((fx0, cur_y), "Forecast", font=f_sec, fill=pal.text_primary)
-        cur_y += int(52 * sc)
+        cur_y += int(48 * sc)
 
         if wx is None:
             msg = "Updating forecast…" if state.refreshing_weather else (state.weather_error or "Unavailable")
@@ -1447,15 +1448,15 @@ def _render_fb_dashboard(
                 week_hi = max(d.temp_max for d in wx.daily)
                 span = max(1.0, week_hi - week_lo)
 
-                fc_row_h = int(round(56 * sc))
-                mini_icon_sz = int(round(42 * sc))
-                bar_w = int(round(196 * sc))
-                bar_h = max(8, int(round(11 * sc)))
+                fc_row_h = int(round(54 * sc))
+                mini_icon_sz = int(round(38 * sc))
+                bar_w = max(int(round(88 * sc)), min(int(round(146 * sc)), fw_in - int(round(316 * sc))))
+                bar_h = max(7, int(round(10 * sc)))
                 hi_x = fx_end
-                bar_x = hi_x - int(60 * sc) - bar_w
-                lo_x = bar_x - int(18 * sc)
-                rain_x = lo_x - int(70 * sc)
-                icon_x = fx0 + int(128 * sc)
+                bar_x = hi_x - int(50 * sc) - bar_w
+                lo_x = bar_x - int(12 * sc)
+                rain_x = lo_x - int(48 * sc)
+                icon_x = fx0 + int(92 * sc)
 
                 for idx, d_fc in enumerate(wx.daily):
                     day_lbl = "Today" if idx == 0 else _safe_strftime(datetime.combine(d_fc.day, datetime.min.time()), "%a %-d")
@@ -1463,10 +1464,10 @@ def _render_fb_dashboard(
 
                     # Mini vector icon
                     m_im = render_weather_icon_rgba(wmo_icon_kind(d_fc.weather_code, True), mini_icon_sz, pal)
-                    img.alpha_composite(m_im, dest=(icon_x, cur_y + int(4 * sc)))
+                    img.alpha_composite(m_im, dest=(icon_x, cur_y + int(5 * sc)))
 
-                    # Rain chance % (show cleanly when >= 20%)
-                    if d_fc.precip_probability >= 20:
+                    # Rain chance % (show cleanly when >= 20% and room exists)
+                    if d_fc.precip_probability >= 20 and rain_x - (icon_x + mini_icon_sz) >= int(24 * sc):
                         _draw_text_aligned(
                             draw,
                             rain_x,
@@ -1481,13 +1482,12 @@ def _render_fb_dashboard(
                     _draw_text_aligned(draw, lo_x, cur_y + int(11 * sc), f"{round(d_fc.temp_min)}°", f_fc_num, pal.text_muted, align="right")
 
                     # Weekly min..max range bar
-                    by = cur_y + int(20 * sc)
+                    by = cur_y + int(19 * sc)
                     draw.rounded_rectangle([bar_x, by, bar_x + bar_w, by + bar_h], radius=bar_h // 2, fill=pal.bar_track)
                     start_f = (d_fc.temp_min - week_lo) / span
                     end_f = (d_fc.temp_max - week_lo) / span
                     bx1 = bar_x + int(round(start_f * bar_w))
                     bx2 = max(bx1 + bar_h, bar_x + int(round(end_f * bar_w)))
-                    # Blend cool->warm based on day's midpoint
                     mid_f = (start_f + end_f) / 2.0
                     pill_col = tuple(int(round(pal.bar_cool[i] * (1 - mid_f) + pal.bar_warm[i] * mid_f)) for i in range(3))
                     draw.rounded_rectangle([bx1, by, bx2, by + bar_h], radius=bar_h // 2, fill=pill_col)
@@ -1498,41 +1498,41 @@ def _render_fb_dashboard(
                     cur_y += fc_row_h
 
             # --- Next Hours Strip ---
-            cur_y += int(18 * sc)
+            cur_y += int(16 * sc)
             draw.line([(fx0, cur_y), (fx_end, cur_y)], fill=pal.divider, width=max(1, int(round(1.5 * sc))))
-            cur_y += int(22 * sc)
+            cur_y += int(20 * sc)
             draw.text((fx0, cur_y), "Next Hours", font=f_day_hdr, fill=pal.text_secondary)
-            cur_y += int(38 * sc)
+            cur_y += int(36 * sc)
 
             if wx.hourly:
                 n_slots = 5
                 step = 3 if len(wx.hourly) >= n_slots * 3 else 1
                 slots = [wx.hourly[i] for i in range(0, len(wx.hourly), step)][:n_slots]
                 col_w = fw_in // max(1, len(slots))
-                h_icon_sz = int(round(44 * sc))
+                h_icon_sz = int(round(40 * sc))
                 for s_idx, hf in enumerate(slots):
                     scx = fx0 + s_idx * col_w + col_w // 2
                     hr_lbl = hf.time.strftime("%H:%M") if config.display.clock_24h else f"{hf.time.hour % 12 or 12} {'AM' if hf.time.hour < 12 else 'PM'}"
                     _draw_text_aligned(draw, scx, cur_y, hr_lbl, f_hr_lbl, pal.text_muted, align="center")
                     is_hr_day = 6 <= hf.time.hour < 19
                     h_im = render_weather_icon_rgba(wmo_icon_kind(hf.weather_code, is_hr_day), h_icon_sz, pal)
-                    img.alpha_composite(h_im, dest=(scx - h_icon_sz // 2, cur_y + int(30 * sc)))
-                    _draw_text_aligned(draw, scx, cur_y + int(82 * sc), f"{round(hf.temperature)}°", f_hr_temp, pal.text_primary if s_idx == 0 else pal.text_secondary, align="center")
+                    img.alpha_composite(h_im, dest=(scx - h_icon_sz // 2, cur_y + int(28 * sc)))
+                    _draw_text_aligned(draw, scx, cur_y + int(76 * sc), f"{round(hf.temperature)}°", f_hr_temp, pal.text_primary if s_idx == 0 else pal.text_secondary, align="center")
                     if hf.precip_probability >= 20:
                         _draw_text_aligned(
                             draw,
                             scx,
-                            cur_y + int(116 * sc),
+                            cur_y + int(108 * sc),
                             f"{hf.precip_probability}%",
                             f_fc_rain,
                             pal.accent if hf.precip_probability >= 50 else pal.text_muted,
                             align="center",
                         )
 
-            # --- Compact Conditions Footer pinned neatly to bottom of Forecast card ---
-            foot_y = body_y + body_h - int(84 * sc)
-            if foot_y > cur_y + int(138 * sc):
-                draw.line([(fx0, foot_y - int(16 * sc)), (fx_end, foot_y - int(16 * sc))], fill=pal.divider, width=max(1, int(round(1.5 * sc))))
+            # --- Clean 2x2 Conditions Footer pinned neatly to bottom of Forecast card ---
+            foot_y = body_y + body_h - int(150 * sc)
+            if foot_y > cur_y + int(134 * sc):
+                draw.line([(fx0, foot_y - int(18 * sc)), (fx_end, foot_y - int(18 * sc))], fill=pal.divider, width=max(1, int(round(1.5 * sc))))
                 cur = wx.current
                 sr = _format_sun_time(wx.daily[0].sunrise, config.display.clock_24h) if wx.daily else "--"
                 ss = _format_sun_time(wx.daily[0].sunset, config.display.clock_24h) if wx.daily else "--"
@@ -1542,11 +1542,13 @@ def _render_fb_dashboard(
                     ("Sunrise", sr),
                     ("Sunset", ss),
                 ]
-                cell_w = fw_in // len(items)
+                col2_w = fw_in // 2
+                row2_h = int(68 * sc)
                 for i, (k_lbl, v_lbl) in enumerate(items):
-                    ix = fx0 + i * cell_w
-                    draw.text((ix, foot_y), k_lbl, font=f_cond_lbl, fill=pal.text_muted)
-                    draw.text((ix, foot_y + int(28 * sc)), v_lbl, font=f_cond_val, fill=pal.text_secondary)
+                    ix = fx0 + (i % 2) * col2_w
+                    iy = foot_y + (i // 2) * row2_h
+                    draw.text((ix, iy), k_lbl, font=f_cond_lbl, fill=pal.text_muted)
+                    draw.text((ix, iy + int(25 * sc)), v_lbl, font=f_cond_val, fill=pal.text_secondary)
 
 
 def _render_fb_calendar_grid(
@@ -1575,22 +1577,22 @@ def _render_fb_calendar_grid(
     )
     today_col = (today.weekday() + 1) % 7 if week_start == "sunday" else today.weekday()
 
-    # Density tuning so 2, 3, 4, or 5 weeks all stay clean and readable
+    # Density tuning so 2, 3, 4, or 5 weeks all stay clean and readable from across the room
     if weeks <= 3:
-        day_num_pt, ev_pt, time_pt, tag_pt = 19, 15, 13, 13
-        pill_h = max(18, int(round(24 * sc)))
-        slot_gap = max(2, int(round(4 * sc)))
-        hdr_band_h = max(28, int(round(36 * sc)))
+        day_num_pt, ev_pt, time_pt, tag_pt = 20, 16, 14, 13
+        pill_h = max(20, int(round(26 * sc)))
+        slot_gap = max(3, int(round(5 * sc)))
+        hdr_band_h = max(30, int(round(38 * sc)))
     elif weeks == 4:
-        day_num_pt, ev_pt, time_pt, tag_pt = 17, 14, 12, 12
-        pill_h = max(16, int(round(21 * sc)))
-        slot_gap = max(2, int(round(3 * sc)))
-        hdr_band_h = max(24, int(round(31 * sc)))
+        day_num_pt, ev_pt, time_pt, tag_pt = 18, 15, 13, 12
+        pill_h = max(17, int(round(23 * sc)))
+        slot_gap = max(2, int(round(4 * sc)))
+        hdr_band_h = max(26, int(round(33 * sc)))
     else:
-        day_num_pt, ev_pt, time_pt, tag_pt = 15, 12, 11, 11
-        pill_h = max(14, int(round(18 * sc)))
-        slot_gap = max(1, int(round(2 * sc)))
-        hdr_band_h = max(22, int(round(27 * sc)))
+        day_num_pt, ev_pt, time_pt, tag_pt = 16, 13, 12, 11
+        pill_h = max(15, int(round(20 * sc)))
+        slot_gap = max(1, int(round(3 * sc)))
+        hdr_band_h = max(23, int(round(29 * sc)))
 
     f_wkday = _make_font(font_bold_path, int(round(14 * sc)))
     f_day = _make_font(font_bold_path, int(round(day_num_pt * sc)))

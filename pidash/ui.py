@@ -772,7 +772,7 @@ def render_dashboard(
         outer_pad = 2
 
     if config.weather.enabled and config.calendar.enabled:
-        split_x = max(36, min(w - 28, int(w * 0.62)))
+        split_x = max(36, min(w - 32 if w >= 100 else w - 28, int(w * 0.67)))
     elif config.calendar.enabled:
         split_x = w - 1
     else:
