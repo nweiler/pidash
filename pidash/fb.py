@@ -697,6 +697,52 @@ def _truncate_px(
     return (text[:lo].rstrip() + ell) if lo > 0 else ell
 
 
+def _wrap_text_px(
+    draw: "ImageDraw.ImageDraw",
+    text: str,
+    font: "ImageFont.FreeTypeFont | ImageFont.ImageFont",
+    first_line_max_w: int,
+    next_line_max_w: int,
+    max_lines: int = 2,
+) -> list[str]:
+    """Word-wrap text into up to max_lines lines within pixel widths, ellipsizing only if needed."""
+    cleaned = " ".join(text.split())
+    if not cleaned or max_lines <= 0 or first_line_max_w <= 0:
+        return []
+    if max_lines == 1:
+        return [_truncate_px(draw, cleaned, font, first_line_max_w)]
+    if _text_size(draw, cleaned, font)[0] <= first_line_max_w:
+        return [cleaned]
+
+    words = cleaned.split(" ")
+    lines: list[str] = []
+    idx = 0
+    while idx < len(words) and len(lines) < max_lines:
+        cur_max = first_line_max_w if len(lines) == 0 else next_line_max_w
+        if len(lines) == max_lines - 1:
+            rem = " ".join(words[idx:])
+            lines.append(_truncate_px(draw, rem, font, cur_max))
+            break
+
+        line = words[idx]
+        if _text_size(draw, line, font)[0] > cur_max:
+            lines.append(_truncate_px(draw, line, font, cur_max))
+            idx += 1
+            continue
+
+        idx += 1
+        while idx < len(words):
+            cand = f"{line} {words[idx]}"
+            if _text_size(draw, cand, font)[0] <= cur_max:
+                line = cand
+                idx += 1
+            else:
+                break
+        lines.append(line)
+
+    return lines
+
+
 def _draw_text_aligned(
     draw: "ImageDraw.ImageDraw",
     x: int,
@@ -1741,91 +1787,135 @@ def _render_fb_calendar_grid(
                 else:
                     draw.text((in_x, ry1 + cell_pad_t), day_txt, font=f_day, fill=day_color)
 
-            # Event items inside the day box
+            # Event items inside the day box (adaptive word wrapping!)
             ev_y = ry1 + hdr_band_h
             avail_h = (ry2 - cell_pad_b) - ev_y
-            slot_step = pill_h + slot_gap
-            max_slots = max(0, (avail_h + slot_gap) // slot_step)
-            if max_slots <= 0 or not cell_events:
+            if avail_h < int(18 * sc) or not cell_events:
                 continue
 
-            show_overflow = len(cell_events) > max_slots
-            display_count = (max_slots - 1) if (show_overflow and max_slots >= 1) else min(len(cell_events), max_slots)
+            bar_w = max(3, int(round(3 * sc)))
+            line_h = max(14, int(round((ev_pt + 4) * sc)))
+            pad_v = max(2, int(round(4 * sc)))
+            more_h = max(14, int(round((tag_pt + 4) * sc)))
 
-            for e_idx in range(display_count):
-                ev = cell_events[e_idx]
-                ey = ev_y + e_idx * slot_step
+            # Stable typographic vertical centering offsets (avoids per-line ascender bounce)
+            allday_ref = draw.textbbox((0, 0), "Ag", font=f_allday)
+            allday_ref_h = allday_ref[3] - allday_ref[1]
+            title_ref = draw.textbbox((0, 0), "Ag", font=f_ev_title)
+            title_ref_h = title_ref[3] - title_ref[1]
+            title_b_ref = draw.textbbox((0, 0), "Ag", font=f_ev_title_b)
+            title_b_ref_h = title_b_ref[3] - title_b_ref[1]
+            time_ref = draw.textbbox((0, 0), "8:30p", font=f_ev_time)
+            time_ref_h = time_ref[3] - time_ref[1]
+
+            def _plan_cell(max_l: int) -> tuple[list[tuple[CalendarEvent, list[str], int, bool, bool, str]], int]:
+                measured: list[tuple[CalendarEvent, list[str], int, bool, bool, str]] = []
+                for ev in cell_events:
+                    is_now = (not ev.all_day) and (ev.start <= now < ev.end)
+                    is_ev_past = is_past or (is_today and (not ev.all_day) and ev.end <= now)
+                    if ev.all_day:
+                        w_lim = max(16, in_w - int(12 * sc))
+                        lines = _wrap_text_px(draw, ev.summary, f_allday, w_lim, w_lim, max_lines=max_l)
+                        t_str = ""
+                    else:
+                        t_str = _format_grid_time(ev.start, config.display.clock_24h)
+                        tw_px = _text_size(draw, t_str, f_ev_time)[0]
+                        bar_off = (int(3 * sc) if is_now else 0) + bar_w + int(5 * sc)
+                        right_pad = int(4 * sc) if is_now else 0
+                        first_w = (in_w - right_pad) - (bar_off + tw_px + int(5 * sc))
+                        next_w = (in_w - right_pad) - bar_off
+                        s_font = f_ev_title_b if is_now else f_ev_title
+                        if first_w >= int(24 * sc):
+                            lines = _wrap_text_px(draw, ev.summary, s_font, first_w, next_w, max_lines=max_l)
+                        elif next_w >= int(24 * sc):
+                            lines = _wrap_text_px(draw, ev.summary, s_font, max(16, first_w), next_w, max_lines=max_l)
+                        else:
+                            lines = []
+                    n_lines = max(1, len(lines))
+                    item_h = pad_v * 2 + n_lines * line_h
+                    measured.append((ev, lines, item_h, is_now, is_ev_past, t_str))
+
+                total_h = sum(m[2] for m in measured) + slot_gap * max(0, len(measured) - 1)
+                if total_h <= avail_h:
+                    return measured, 0
+
+                budget = avail_h - more_h - slot_gap
+                fitted: list[tuple[CalendarEvent, list[str], int, bool, bool, str]] = []
+                used = 0
+                for item in measured:
+                    needed = item[2] + (slot_gap if fitted else 0)
+                    if used + needed <= budget:
+                        fitted.append(item)
+                        used += needed
+                    else:
+                        break
+                return fitted, len(measured) - len(fitted)
+
+            # Pick the most generous wrap depth that fits all events (or shows the most events on busy days)
+            candidates = (3, 2, 1) if (len(cell_events) <= 2 and weeks <= 3) else (2, 1)
+            chosen_items: list[tuple[CalendarEvent, list[str], int, bool, bool, str]] = []
+            chosen_hidden = len(cell_events)
+            for max_l in candidates:
+                cand_items, cand_hidden = _plan_cell(max_l)
+                if cand_hidden == 0:
+                    chosen_items, chosen_hidden = cand_items, 0
+                    break
+                if len(cand_items) > len(chosen_items):
+                    chosen_items, chosen_hidden = cand_items, cand_hidden
+
+            ey = ev_y
+            for ev, lines, item_h, is_now, is_ev_past, t_str in chosen_items:
                 fg_c, bg_c = pal.cal_colors.get(ev.color, pal.cal_colors["cyan"])
-                is_now = (not ev.all_day) and (ev.start <= now < ev.end)
-                is_ev_past = is_past or (is_today and (not ev.all_day) and ev.end <= now)
 
                 if ev.all_day:
                     p_fill = past_pill_rgb if is_ev_past else bg_c
                     p_fg = pal.text_past if is_ev_past else fg_c
                     draw.rounded_rectangle(
-                        [in_x, ey, in_x + in_w, ey + pill_h],
+                        [in_x, ey, in_x + in_w, ey + item_h],
                         radius=max(4, int(round(6 * sc))),
                         fill=p_fill,
                     )
-                    lbl = _truncate_px(draw, ev.summary, f_allday, in_w - int(12 * sc))
-                    lb = draw.textbbox((0, 0), lbl, font=f_allday)
-                    lh = lb[3] - lb[1]
-                    draw.text(
-                        (in_x + int(6 * sc) - lb[0], ey + (pill_h - lh) // 2 - lb[1]),
-                        lbl,
-                        font=f_allday,
-                        fill=p_fg,
-                    )
+                    for l_idx, l_txt in enumerate(lines):
+                        ly = ey + pad_v + l_idx * line_h + (line_h - allday_ref_h) // 2 - allday_ref[1]
+                        draw.text((in_x + int(6 * sc), ly), l_txt, font=f_allday, fill=p_fg)
                 else:
                     if is_now:
                         draw.rounded_rectangle(
-                            [in_x, ey, in_x + in_w, ey + pill_h],
+                            [in_x, ey, in_x + in_w, ey + item_h],
                             radius=max(4, int(round(6 * sc))),
                             fill=now_pill_rgb,
                         )
 
-                    bar_w = max(3, int(round(3 * sc)))
                     bar_x = in_x + (int(3 * sc) if is_now else 0)
                     bar_color = pal.accent if is_now else (pal.text_past if is_ev_past else fg_c)
                     draw.rounded_rectangle(
-                        [bar_x, ey + int(3 * sc), bar_x + bar_w, ey + pill_h - int(3 * sc)],
+                        [bar_x, ey + int(3 * sc), bar_x + bar_w, ey + item_h - int(3 * sc)],
                         radius=bar_w // 2,
                         fill=bar_color,
                     )
 
                     tx = bar_x + bar_w + int(5 * sc)
-                    t_str = _format_grid_time(ev.start, config.display.clock_24h)
                     t_color = pal.accent if is_now else (pal.text_past if is_ev_past else fg_c)
-                    tb = draw.textbbox((0, 0), t_str, font=f_ev_time)
-                    tw_px, th_px = tb[2] - tb[0], tb[3] - tb[1]
-                    draw.text(
-                        (tx - tb[0], ey + (pill_h - th_px) // 2 - tb[1]),
-                        t_str,
-                        font=f_ev_time,
-                        fill=t_color,
-                    )
+                    tw_px = _text_size(draw, t_str, f_ev_time)[0]
+                    time_y = ey + pad_v + (line_h - time_ref_h) // 2 - time_ref[1]
+                    draw.text((tx, time_y), t_str, font=f_ev_time, fill=t_color)
 
-                    sum_x = tx + tw_px + int(4 * sc)
-                    sum_max = (in_x + in_w - (int(4 * sc) if is_now else 0)) - sum_x
-                    if sum_max >= int(16 * sc):
-                        s_font = f_ev_title_b if is_now else f_ev_title
-                        s_color = pal.text_primary if not is_ev_past else pal.text_past
-                        s_txt = _truncate_px(draw, ev.summary, s_font, sum_max)
-                        sb = draw.textbbox((0, 0), s_txt, font=s_font)
-                        sh_px = sb[3] - sb[1]
-                        draw.text(
-                            (sum_x - sb[0], ey + (pill_h - sh_px) // 2 - sb[1]),
-                            s_txt,
-                            font=s_font,
-                            fill=s_color,
-                        )
+                    s_font = f_ev_title_b if is_now else f_ev_title
+                    s_ref = title_b_ref if is_now else title_ref
+                    s_ref_h = title_b_ref_h if is_now else title_ref_h
+                    s_color = pal.text_primary if not is_ev_past else pal.text_past
+                    sum_x0 = tx + tw_px + int(5 * sc)
+                    for l_idx, l_txt in enumerate(lines):
+                        lx = sum_x0 if l_idx == 0 else tx
+                        ly = ey + pad_v + l_idx * line_h + (line_h - s_ref_h) // 2 - s_ref[1]
+                        draw.text((lx, ly), l_txt, font=s_font, fill=s_color)
 
-            if show_overflow:
-                rem = len(cell_events) - display_count
-                more_y = ev_y + display_count * slot_step + int(2 * sc)
+                ey += item_h + slot_gap
+
+            if chosen_hidden > 0:
                 draw.text(
-                    (in_x + int(4 * sc), more_y),
-                    f"+{rem} more",
+                    (in_x + int(4 * sc), ey),
+                    f"+{chosen_hidden} more",
                     font=f_more,
                     fill=pal.text_muted,
                 )

@@ -492,7 +492,21 @@ def test_calendar_grid_config_builder_and_curses(capsys: pytest.CaptureFixture[s
 
 def test_framebuffer_calendar_grid_rendering(tmp_path: Path) -> None:
     pytest.importorskip("PIL")
-    from pidash.fb import render_framebuffer_image
+    from PIL import Image, ImageDraw
+    from pidash.fb import _make_font, _wrap_text_px, find_font_pair, render_framebuffer_image
+
+    # Word wrapping respects distinct line-0 vs continuation pixel widths and max_lines cap
+    probe = Image.new("RGB", (400, 100))
+    draw = ImageDraw.Draw(probe)
+    reg_path, _ = find_font_pair()
+    font = _make_font(reg_path, 16)
+    wrapped = _wrap_text_px(draw, "Flight to Portland (Alaska Airlines AS 2140)", font, 140, 210, max_lines=3)
+    assert len(wrapped) >= 2
+    assert "Flight" in wrapped[0]
+    assert "2140)" in wrapped[-1]
+    capped = _wrap_text_px(draw, "One two three four five six seven eight nine ten eleven twelve", font, 100, 100, max_lines=2)
+    assert len(capped) == 2
+    assert capped[-1].endswith("…")
 
     now = datetime(2026, 12, 29, 11, 42, tzinfo=TZ_LA)
     state = DashboardState(make_demo_weather(TZ_LA), make_demo_calendar(TZ_LA), None, None, False, False)
