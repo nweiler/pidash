@@ -596,6 +596,76 @@ def test_window_renderer_and_windows_support(monkeypatch: pytest.MonkeyPatch, tm
     assert kiosk_runner._should_exit is False
 
 
+def test_todoist_parsing_fetching_and_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    from datetime import date
+
+    from pidash import todoist as td_mod
+    from pidash.config import TodoistConfig
+
+    # 1. Config parsing + TODOIST_API_TOKEN env fallback + display.font_scale clamping
+    monkeypatch.setenv("TODOIST_API_TOKEN", "env-secret-token")
+    cfg = parse_config_dict(
+        {
+            "display": {"font_scale": 1.25},
+            "todoist": {"filter": "#Kitchen", "title": "Kitchen", "max_tasks": 8, "refresh_minutes": 3},
+        }
+    )
+    assert cfg.display.font_scale == pytest.approx(1.25)
+    assert cfg.todoist.api_token == "env-secret-token"
+    assert cfg.todoist.filter == "#Kitchen"
+    assert cfg.todoist.title == "Kitchen"
+    assert cfg.todoist.max_tasks == 8
+
+    cfg_clamp = parse_config_dict({"display": {"font_scale": 9.9}})
+    assert cfg_clamp.display.font_scale == pytest.approx(1.6)
+
+    # 2. Task sorting: overdue first, then due date ascending, then priority 4->1; skips completed
+    today = date(2027, 1, 2)
+    raw_items = [
+        {"id": "1", "content": "Tomorrow low", "priority": 1, "due": {"date": "2027-01-03"}},
+        {"id": "2", "content": "Today normal", "priority": 1, "due": {"date": "2027-01-02"}},
+        {"id": "3", "content": "Today urgent", "priority": 4, "due": {"date": "2027-01-02"}},
+        {"id": "4", "content": "Overdue bill", "priority": 2, "due": {"date": "2027-01-01"}},
+        {"id": "5", "content": "Already done", "priority": 4, "checked": True, "due": {"date": "2027-01-02"}},
+    ]
+    tasks = td_mod.parse_todoist_tasks(raw_items, today=today, max_tasks=10)
+    assert [t.content for t in tasks] == ["Overdue bill", "Today urgent", "Today normal", "Tomorrow low"]
+    assert tasks[0].is_overdue is True and tasks[0].due_label == "Overdue"
+    assert tasks[1].due_label == "Today" and tasks[1].priority == 4
+    assert tasks[3].due_label == "Tomorrow"
+
+    # 3. API v1 paginated fetch + offline cache fallback on failure
+    pages = [
+        ([{"id": "a", "content": "YNAB", "priority": 3, "due": {"date": "2027-01-02"}}], "cursor-2"),
+        ([{"id": "b", "content": "Dog bath", "priority": 1, "due": {"date": "2027-01-02"}}], None),
+    ]
+    seen_urls: list[str] = []
+
+    def fake_fetch(url: str, token: str, timeout: float = 12.0):
+        seen_urls.append(url)
+        assert token == "tok-123"
+        return pages.pop(0)
+
+    monkeypatch.setattr(td_mod, "_fetch_api_page", fake_fetch)
+    td_cfg = TodoistConfig(enabled=True, api_token="tok-123", filter="today | overdue", max_tasks=10)
+    now = datetime(2027, 1, 2, 7, 19, tzinfo=TZ_LA)
+    snap = td_mod.fetch_todoist_tasks(td_cfg, TZ_LA, tmp_path / "cache", now=now)
+    assert not snap.stale and snap.error is None
+    assert [t.content for t in snap.tasks] == ["YNAB", "Dog bath"]
+    assert "/api/v1/tasks/filter?" in seen_urls[0]
+    assert "cursor=cursor-2" in seen_urls[1]
+
+    # Simulate network failure -> serves stale tasks from disk cache
+    def fail_fetch(url: str, token: str, timeout: float = 12.0):
+        raise OSError("offline")
+
+    monkeypatch.setattr(td_mod, "_fetch_api_page", fail_fetch)
+    stale_snap = td_mod.fetch_todoist_tasks(td_cfg, TZ_LA, tmp_path / "cache", now=now)
+    assert stale_snap.stale is True
+    assert stale_snap.error is not None
+    assert [t.content for t in stale_snap.tasks] == ["YNAB", "Dog bath"]
+
+
 def test_cli_check_config_and_render_once(capsys: pytest.CaptureFixture[str]) -> None:
     rc = cli_main(["--check-config"])
     assert rc == 0

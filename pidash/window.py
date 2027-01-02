@@ -339,8 +339,10 @@ class WindowRunner:
             dimmed,
             state.weather.fetched_at if state.weather else None,
             state.calendar.fetched_at if state.calendar else None,
+            state.todoist.fetched_at if state.todoist else None,
             state.weather_error,
             state.calendar_error,
+            state.todoist_error,
         )
 
         if ui_sig != self._last_ui_sig or self._cached_overlay is None or self._cached_pal is None:

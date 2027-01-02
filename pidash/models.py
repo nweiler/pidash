@@ -80,3 +80,21 @@ class CalendarSnapshot:
     feed_names: tuple[tuple[str, str], ...] = field(default_factory=tuple)  # (name, color)
     stale: bool = False
     errors: tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class TodoistTask:
+    id: str
+    content: str
+    priority: int = 1  # 4 = highest (P1), 3 = P2, 2 = P3, 1 = normal (P4)
+    due_date: date | None = None
+    due_label: str = ""
+    is_overdue: bool = False
+
+
+@dataclass(frozen=True)
+class TodoistSnapshot:
+    fetched_at: datetime
+    tasks: tuple[TodoistTask, ...] = field(default_factory=tuple)
+    stale: bool = False
+    error: str | None = None

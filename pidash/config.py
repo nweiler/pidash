@@ -38,6 +38,7 @@ class DisplayConfig:
     fb_device: str = "/dev/fb0"
     font_regular: str = ""
     font_bold: str = ""
+    font_scale: float = 1.0  # Global text scale multiplier (0.75 to 1.6) for distance readability
     clock_style: str = "sleek"
     border_style: str = "minimal"
     ascii_only: bool = False
@@ -79,12 +80,23 @@ class CalendarConfig:
 
 
 @dataclass(frozen=True)
+class TodoistConfig:
+    enabled: bool = True
+    api_token: str = ""  # Personal API token (or set TODOIST_API_TOKEN env var)
+    filter: str = "today | overdue"  # Todoist filter query (or "" for all active tasks)
+    title: str = "Tasks"
+    max_tasks: int = 12
+    refresh_minutes: int = 5
+
+
+@dataclass(frozen=True)
 class AppConfig:
     timezone: str = "local"  # "local" or IANA tz name e.g. "America/Los_Angeles"
     cache_dir: Path = field(default_factory=lambda: Path.home() / ".cache" / "pidash")
     display: DisplayConfig = field(default_factory=DisplayConfig)
     weather: WeatherConfig = field(default_factory=WeatherConfig)
     calendar: CalendarConfig = field(default_factory=CalendarConfig)
+    todoist: TodoistConfig = field(default_factory=TodoistConfig)
 
 
 def default_config_paths() -> list[Path]:
@@ -169,6 +181,7 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
     if ambient not in VALID_AMBIENT_MODES:
         ambient = "weather"
     ambient_fps = max(1.0, min(15.0, float(disp_raw.get("ambient_fps", 6.0))))
+    font_scale = max(0.75, min(1.6, float(disp_raw.get("font_scale", 1.0))))
     clock_style = str(disp_raw.get("clock_style", "sleek")).lower()
     if clock_style not in VALID_CLOCK_STYLES:
         clock_style = "sleek"
@@ -190,6 +203,7 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
         fb_device=str(disp_raw.get("fb_device", "/dev/fb0")),
         font_regular=str(disp_raw.get("font_regular", "")),
         font_bold=str(disp_raw.get("font_bold", "")),
+        font_scale=font_scale,
         clock_style=clock_style,
         border_style=border_style,
         ascii_only=bool(disp_raw.get("ascii_only", False)),
@@ -251,10 +265,22 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
         feeds=tuple(feeds),
     )
 
+    td_raw = raw.get("todoist", {}) if isinstance(raw.get("todoist"), dict) else {}
+    td_token = str(td_raw.get("api_token", "")).strip() or os.environ.get("TODOIST_API_TOKEN", "").strip()
+    todoist = TodoistConfig(
+        enabled=bool(td_raw.get("enabled", True)),
+        api_token=td_token,
+        filter=str(td_raw.get("filter", "today | overdue")).strip(),
+        title=str(td_raw.get("title", "Tasks")).strip() or "Tasks",
+        max_tasks=max(1, min(40, int(td_raw.get("max_tasks", 12)))),
+        refresh_minutes=max(1, int(td_raw.get("refresh_minutes", 5))),
+    )
+
     return AppConfig(
         timezone=timezone,
         cache_dir=cache_dir,
         display=display,
         weather=weather,
         calendar=calendar,
+        todoist=todoist,
     )

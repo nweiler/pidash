@@ -28,6 +28,7 @@ from .fb import (
 from .ical import fetch_calendars, make_demo_calendar
 from .models import resolve_timezone
 from .state import DashboardState
+from .todoist import fetch_todoist_tasks, make_demo_todoist
 from .ui import HAS_CURSES, DashboardRunner, TextBufferCanvas, UIRuntimeState, render_dashboard
 from .weather import fetch_weather, make_demo_weather
 from .window import HAS_IMAGETK, HAS_TK, WindowRunner, can_use_window
@@ -39,7 +40,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Lightweight wall & bedroom dashboard for Raspberry Pi (framebuffer/curses) and Windows/Desktop.",
     )
     parser.add_argument("-c", "--config", metavar="PATH", help="Path to TOML or JSON configuration file")
-    parser.add_argument("--demo", action="store_true", help="Run with built-in sample weather and calendar data")
+    parser.add_argument("--demo", action="store_true", help="Run with built-in sample weather, calendar, and Todoist data")
     parser.add_argument("--kiosk", action="store_true", help="Kiosk mode: disable 'q' exit key (use SIGTERM/Ctrl+C)")
     parser.add_argument("--ascii", action="store_true", help="Use pure ASCII characters in curses mode")
     parser.add_argument("--theme", choices=VALID_THEMES, help="Override color theme")
@@ -47,6 +48,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--bedroom", action="store_true", help="Shortcut for --layout bedroom (huge clock + huge weather, no calendar)")
     parser.add_argument("--calendar-view", choices=VALID_CALENDAR_VIEWS, help="Calendar view: 'agenda' (list) or 'grid' (7-day weekly blocks)")
     parser.add_argument("--grid-weeks", type=int, choices=(2, 3, 4, 5), help="Number of weeks to display in calendar grid view (default: 3)")
+    parser.add_argument(
+        "--font-scale",
+        type=float,
+        metavar="MULT",
+        help="Scale UI typography for distance readability (e.g. 1.15 for larger text, range 0.75..1.6)",
+    )
     parser.add_argument(
         "--renderer",
         choices=VALID_RENDERERS,
@@ -92,13 +99,16 @@ def _parse_fb_size(spec: str) -> tuple[int, int]:
 
 def _load_snapshot_once(config, tz, demo: bool, now: datetime) -> DashboardState:
     want_cal = config.calendar.enabled and config.display.layout != "bedroom"
+    want_todo = config.todoist.enabled and config.display.layout != "bedroom"
     if demo:
         wx = make_demo_weather(tz, units=config.weather.units, location_name=config.weather.location_name)
         cal = make_demo_calendar(tz) if want_cal else None
-        return DashboardState(wx, cal, None, None, False, False)
+        todo = make_demo_todoist(tz, now=now) if want_todo else None
+        return DashboardState(wx, cal, None, None, False, False, todoist=todo)
 
     wx, wx_err = None, None
     cal, cal_err = None, None
+    todo, todo_err = None, None
     if config.weather.enabled:
         try:
             wx = fetch_weather(config.weather, tz, config.cache_dir)
@@ -111,7 +121,13 @@ def _load_snapshot_once(config, tz, demo: bool, now: datetime) -> DashboardState
             cal_err = "; ".join(cal.errors) if cal.errors else None
         except Exception as exc:
             cal_err = str(exc)
-    return DashboardState(wx, cal, wx_err, cal_err, False, False)
+    if want_todo and config.todoist.api_token.strip():
+        try:
+            todo = fetch_todoist_tasks(config.todoist, tz, config.cache_dir, now=now)
+            todo_err = todo.error
+        except Exception as exc:
+            todo_err = str(exc)
+    return DashboardState(wx, cal, wx_err, cal_err, False, False, todoist=todo, todoist_error=todo_err)
 
 
 def _resolve_renderer(requested: str, fb_device: str, platform: str | None = None) -> str:
@@ -164,6 +180,9 @@ def main(argv: list[str] | None = None) -> int:
     switched_to_bedroom = chosen_layout == "bedroom" and config.display.layout != "bedroom"
     show_status_bar = False if switched_to_bedroom else config.display.show_status_bar
     requested_renderer = "window" if (args.windowed and not args.renderer) else (args.renderer if args.renderer else config.display.renderer)
+    chosen_font_scale = (
+        max(0.75, min(1.6, args.font_scale)) if args.font_scale is not None else config.display.font_scale
+    )
 
     display = dataclasses.replace(
         config.display,
@@ -171,6 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         renderer=requested_renderer,
         ambient=args.ambient if args.ambient else config.display.ambient,
         fb_device=args.fb_device if args.fb_device else config.display.fb_device,
+        font_scale=chosen_font_scale,
         show_status_bar=show_status_bar,
         kiosk_mode=True if args.kiosk else config.display.kiosk_mode,
         ascii_only=True if args.ascii else config.display.ascii_only,
@@ -195,6 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"Display     : layout={config.display.layout}, renderer={config.display.renderer} "
             f"(pil={HAS_PIL}, fb_writable={fb_ready}, window_ready={win_ready}), "
+            f"font_scale={config.display.font_scale:g}, "
             f"ambient={config.display.ambient}@{config.display.ambient_fps:g}fps, "
             f"theme={config.display.theme}, kiosk={config.display.kiosk_mode}"
         )
@@ -209,6 +230,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         for feed in config.calendar.feeds:
             print(f"  - {feed.name} ({feed.color}): {feed.url}")
+        token_status = "configured" if config.todoist.api_token.strip() else "not set"
+        print(
+            f"Todoist     : enabled={config.todoist.enabled and config.display.layout != 'bedroom'}, "
+            f"token={token_status}, filter={config.todoist.filter!r}, max_tasks={config.todoist.max_tasks}"
+        )
         return 0
 
     if args.output_png:

@@ -42,6 +42,9 @@ ambient_fps = 6.0
 # font_regular = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
 # font_bold = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"
 
+# Global text scale multiplier (0.75 to 1.6) — bump to 1.15 or 1.25 for even larger text from across the room
+font_scale = 1.0
+
 # Curses-only clock & frame styling:
 clock_style = "sleek"
 border_style = "minimal"
@@ -81,7 +84,7 @@ enabled = true
 # Calendar layout: "agenda" (day-grouped list) or "grid" (7-column weekly block calendar)
 # Press 'v' live to toggle between agenda and grid.
 view = "agenda"
-grid_weeks = 3         # Number of weekly rows shown in "grid" view (2 to 5)
+grid_weeks = 3         # Number of weekly rows shown in "grid" view (2 to 5; use 2 for largest text)
 week_start = "sunday"  # "sunday" or "monday"
 days_ahead = 10
 max_events = 80
@@ -107,3 +110,14 @@ refresh_minutes = 10
 # name = "Family"
 # url = "https://calendar.google.com/calendar/ical/REPLACE_ME/private-REPLACE_ME/basic.ics"
 # color = "green"
+
+[todoist]
+enabled = true
+# Find your personal API token in Todoist:
+#   Settings -> Integrations -> Developer -> Copy API token
+# You can also leave api_token blank and set the TODOIST_API_TOKEN environment variable.
+api_token = ""
+filter = "today | overdue"  # Any Todoist filter query (e.g. "today | overdue", "#Kitchen", or "" for all)
+title = "Tasks"
+max_tasks = 12
+refresh_minutes = 5

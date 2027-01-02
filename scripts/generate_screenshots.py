@@ -24,6 +24,7 @@ from pidash.models import (
     WeatherSnapshot,
 )
 from pidash.state import DashboardState
+from pidash.todoist import make_demo_todoist
 from pidash.ui import UIRuntimeState, render_dashboard
 
 FONT_REGULAR = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
@@ -1073,6 +1074,7 @@ def generate_all() -> None:
             calendar_error=None,
             refreshing_weather=False,
             refreshing_calendar=False,
+            todoist=make_demo_todoist(TZ, now=now) if layout != "bedroom" else None,
         )
         ui_state = UIRuntimeState(
             theme=spec["theme"],

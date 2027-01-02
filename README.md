@@ -8,18 +8,19 @@ On a Raspberry Pi HDMI display, `pidash` renders crisp, anti-aliased **TrueType 
 
 ## Features
 
-- **Modern TrueType Framebuffer UI (`/dev/fb0` in `multi-user.target`)**: Anti-aliased sans-serif typography, smooth 2×-supersampled vector weather icons, subtle frosted rounded cards, tinted all-day event pills, and Apple-Weather-style weekly temperature range bars—all without X11, Wayland, or a browser.
-- **Agenda or 7-Column Weekly Block Calendar (`--calendar-view grid`)**: Switch between a day-grouped agenda list and a visual **7-day × 2–5 week block calendar** (Sunday or Monday start, Today badge, dimmed past days, tinted all-day pills, and live `v` key toggle).
+- **Modern TrueType Display (Pi `/dev/fb0` & Windows Fullscreen)**: Anti-aliased sans-serif typography, smooth 2×-supersampled vector weather icons, subtle frosted rounded cards, tinted all-day event pills, and adjustable `--font-scale` for crisp distance readability—all without X11, Wayland, or a browser.
+- **Full-Height Calendar (7-Column Grid or Agenda) + Left Sidebar**: Gives the Calendar the entire screen height with pixel-aware **word wrapping**, Sunday/Monday start, 2–5 rolling weeks (`--grid-weeks 2` for huge kitchen text), and live `v` key toggle—paired with a compact left sidebar holding your clock, live `NOW` progress pill, weather + 4-day mini forecast, and Todoist tasks.
+- **Built-in Todoist Tasks Pane (API v1)**: Pure-Python Todoist client with priority-colored checkboxes, `Overdue` / `Today` / `Tomorrow` pills, custom filter queries (`today | overdue`), and offline disk caching—zero third-party libraries.
 - **Subtle Weather-Reactive Ambient Motion**: Gentle, low-CPU (~6 FPS) background motion matched to live weather—softly swaying snowflakes, delicate diagonal rain streaks, twinkling clear-night stars with a rare shooting star, warm sunlit dust motes, or drifting mist wisps (automatically softens during Night-Dim; toggle anytime with `a` or `--ambient off`).
-- **Bedroom Bedside Mode (`--bedroom`)**: A zero-stress bedside layout with a **massive bold clock**, quiet date, and **huge weather**—no calendar, no looming events, no hotkey bar, plus a sleep-safe **`crimson`** night-vision theme (zero blue light).
-- **Live `NOW` Progress & Multi-Feed iCal**: Pure-Python RFC 5545 `.ics` parser (Google Calendar, Apple iCloud `webcal://`, Outlook/M365 with Windows timezones, local files, full `RRULE`/`EXDATE`/`RECURRENCE-ID`) that dims completed events today, highlights what's happening `NOW` with a live progress bar, and shows a quiet countdown to your next event.
-- **Free Weather with No API Key**: Powered by [Open-Meteo](https://open-meteo.com/) (optional automatic city geocoding, imperial/metric, current + hourly + 5-day forecast).
+- **Bedroom Bedside Mode (`--bedroom`)**: A zero-stress bedside layout with a **massive bold clock**, quiet date, and **huge weather**—no calendar, no tasks, no looming events, plus a sleep-safe **`crimson`** night-vision theme (zero blue light).
+- **Live `NOW` Progress & Multi-Feed iCal**: Pure-Python RFC 5545 `.ics` parser (Google Calendar, Apple iCloud `webcal://`, Outlook/M365 with Windows timezones, local files, full `RRULE`/`EXDATE`/`RECURRENCE-ID`) that dims completed events today and highlights what's happening `NOW`.
+- **Free Weather with No API Key**: Powered by [Open-Meteo](https://open-meteo.com/) (optional automatic city geocoding, imperial/metric, current + forecast).
 - **Automatic `curses` Fallback**: Over SSH (or with `--renderer curses`), seamlessly drops to a zero-dependency stdlib `curses` TUI.
-- **Built for Unattended Pi Displays**: Non-blocking background refreshes, atomic disk cache for offline resilience, 5 themes (`default`, `amber`, `phosphor`, `crimson`, `mono`), scheduled Night-Dim mode, `--kiosk` mode, and a ready-to-use `systemd` unit for `tty1`.
+- **Built for Unattended Displays**: Non-blocking background refreshes, atomic disk cache for offline resilience, 5 themes (`default`, `amber`, `phosphor`, `crimson`, `mono`), scheduled Night-Dim mode, `--kiosk` mode, a Windows PowerShell installer, and a Raspberry Pi `systemd` unit for `tty1`.
 
-## 7-Column Visual Block Calendar (`--calendar-view grid`)
+## 7-Column Visual Block Calendar & Todoist Sidebar (`--calendar-view grid`)
 
-Prefer a traditional wall-calendar grid over an agenda list? Set `view = "grid"` under `[calendar]` (2–5 weeks, Sunday or Monday start) or press `v` anytime to switch live:
+Full-height 7-column wall calendar with word-wrapped event titles alongside Clock, Weather + 4-day forecast, and Todoist tasks. Set `view = "grid"` and `grid_weeks = 2` (or `3`) under `[calendar]`, or press `v` anytime to switch live:
 
 ![pidash 7-column visual block calendar dashboard](docs/screenshots/fb-dashboard-grid.png)
 
@@ -39,14 +40,14 @@ Optimized for a bedside Raspberry Pi with zero calendar clutter or status-bar no
 
 ## Quick Try (Demo Mode)
 
-Run immediately with sample weather and calendar events — no config or network needed:
+Run immediately with sample weather, calendar events, and Todoist tasks — no config or network needed:
 
 ```bash
-# Auto-selects TrueType /dev/fb0 on Pi tty1, or curses in a terminal/SSH
+# Auto-selects TrueType /dev/fb0 on Pi tty1, native window on Windows, or curses in SSH
 python3 -m pidash --demo
 
-# 7-column weekly block calendar (3 weeks default, or 2–5 via --grid-weeks)
-python3 -m pidash --demo --calendar-view grid --grid-weeks 3
+# 7-column weekly block calendar (2 weeks for largest kitchen text, or 3–5 via --grid-weeks)
+python3 -m pidash --demo --calendar-view grid --grid-weeks 2 --font-scale 1.1
 
 # Bedroom bedside mode (huge clock + huge weather, no calendar)
 python3 -m pidash --demo --bedroom
@@ -61,7 +62,7 @@ python3 -m pidash --demo --bedroom --theme crimson --output-png /tmp/bedroom.png
 
 | Key | Action |
 | --- | --- |
-| `r` | Refresh weather & calendar feeds now |
+| `r` | Refresh weather, calendars & Todoist now |
 | `t` | Cycle color theme (`default` / `amber` / `phosphor` / `crimson` / `mono`) |
 | `l` | Toggle layout (`dashboard` / `bedroom`) |
 | `v` | Toggle calendar view (`agenda` / `grid`) |
@@ -84,6 +85,7 @@ timezone = "local"
 [display]
 layout = "dashboard"   # or "bedroom"
 renderer = "auto"      # "auto" (/dev/fb0 on Pi tty, native window on Windows/macOS, curses on SSH), "fb", "window", or "curses"
+font_scale = 1.0       # Bump to 1.15 or 1.25 for even larger distance-readable text
 ambient = "weather"    # "weather" (subtle weather-reactive motion) or "off"
 ambient_fps = 6.0      # Gentle low-CPU frame rate for framebuffer / window modes
 theme = "default"      # "default", "amber", "phosphor", "crimson", or "mono"
@@ -99,8 +101,8 @@ units = "imperial"     # or "metric"
 
 [calendar]
 enabled = true
-view = "agenda"        # or "grid" (7-column weekly blocks)
-grid_weeks = 3         # 2 to 5 weekly rows in grid view
+view = "grid"          # "agenda" or "grid" (7-column weekly blocks)
+grid_weeks = 2         # 2 to 5 weekly rows in grid view (2 gives the largest text)
 week_start = "sunday"  # or "monday"
 days_ahead = 10
 
@@ -113,6 +115,13 @@ color = "cyan"
 name = "Family"
 url = "webcal://p01-caldav.icloud.com/published/2/..."
 color = "green"
+
+[todoist]
+enabled = true
+api_token = ""         # Todoist -> Settings -> Integrations -> Developer -> API token (or env TODOIST_API_TOKEN)
+filter = "today | overdue"
+title = "Tasks"
+max_tasks = 12
 ```
 
 Validate your configuration at any time:
